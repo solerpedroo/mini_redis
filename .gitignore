@@ -1,0 +1,9 @@
+/build/
+/build-*/
+/data/
+compile_commands.json
+.cache/
+*.o
+*.a
+*.out
+*.mrdb
