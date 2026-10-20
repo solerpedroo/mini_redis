@@ -482,10 +482,10 @@ mini-redis/
 
 ### Fase 4 — Concorrência
 
-- [ ] Adicionar pool fixo de workers com fila limitada.
-- [ ] Mutex de datastore, política consistente de locks e timeout de sockets.
-- [ ] Teste de múltiplos clientes com `INCR` (ativado após fase 6 ou usar SET/GET/DEL com invariantes verificáveis).
-- [ ] Garantir encerramento limpo sem race de destruição.
+- [x] Adicionar pool fixo de workers com fila limitada.
+- [x] Mutex de datastore, política consistente de locks e timeout de sockets.
+- [x] Teste de múltiplos clientes com `INCR` (ativado após fase 6 ou usar SET/GET/DEL com invariantes verificáveis).
+- [x] Garantir encerramento limpo sem race de destruição.
 
 **Aceite:** dezenas de clientes simultâneos não causam crash, deadlock ou corrupção; testes TSan quando o ambiente permitir.
 
