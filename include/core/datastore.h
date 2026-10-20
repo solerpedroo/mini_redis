@@ -15,12 +15,18 @@
  *
  * db precisa estar zerado antes do init. get_copy entrega uma cópia que o
  * chamador libera com mr_bytes_free.
+ *
+ * As funções públicas pegam um único mutex. Ele cobre a tabela inteira e
+ * não é solto no meio de um SET/GET/DEL/EXISTS. Quem chama não deve segurar
+ * esse mutex: a rede libera o lock antes de voltar a esperar recv/send.
+ * mr_store_destroy só é seguro depois que nenhum outro thread usa o banco.
  */
 
 #include "common/bytes.h"
 #include "common/status.h"
 #include "core/hashtable.h"
 
+#include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -31,6 +37,8 @@ typedef struct mr_datastore {
     mr_hash_table table;
     size_t max_memory_bytes;
     size_t used_bytes;
+    pthread_mutex_t lock;
+    int lock_ready; /* 1 depois do pthread_mutex_init */
 } mr_datastore;
 
 mr_status mr_store_init(mr_datastore *db, size_t max_memory_bytes);
