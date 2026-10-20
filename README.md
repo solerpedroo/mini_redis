@@ -2,17 +2,17 @@
 
 Servidor de dados em memória, em C17, inspirado no Redis. O núcleo usa estruturas próprias: a primeira delas é uma tabela hash com encadeamento separado. Não há compatibilidade com o protocolo RESP nem com o `redis-server`.
 
-Este repositório está na **fase 1**. O que já funciona é a fundação do projeto e a tabela hash. Datastore, comandos, soquete TCP, cache e snapshot vêm nas fases seguintes, descritas em `IMPLEMENTATION_PLAN.md`.
+Este repositório está na **fase 2**. A tabela hash guarda strings, e o dispatcher local executa `PING`, `SET`, `GET`, `DEL` e `EXISTS`. Soquete TCP, cache e snapshot vêm nas fases seguintes, descritas em `IMPLEMENTATION_PLAN.md`.
 
 ## O que esta fase entrega
 
-- Códigos de erro (`MR_OK`, `MR_ERR_NOMEM`, …), alocação com checagem de overflow e um logger simples em stderr.
-- Tabela hash FNV-1a 64-bit.
-- Inserir, buscar, substituir e remover chave.
-- Crescimento automático quando a ocupação passa de 0,75 (o número de buckets dobra).
-- Testes de colisão na mesma lista, falha de alocação no rehash e 100 mil chaves.
+- Valor `STRING`, com cópia profunda e liberação explícita.
+- Datastore em memória. `SET` substitui a chave. Chave de 1 a 256 bytes, valor até 1 MiB.
+- Teto opcional de memória (`max_memory_bytes`). É a soma dos tamanhos de chaves e valores, não o RSS. Zero desliga o teto. Estourar o teto devolve erro e mantém o valor antigo.
+- Parser de linha com aspas e escapes `\\ \" \n \r \t`.
+- Respostas no framing descrito em `docs/protocol.md`.
 
-A tabela ainda não guarda valor, TTL nem ordem de uso. Uma entrada é a chave e o elo para a próxima colisão. Também não é thread-safe: o mutex entra junto com o datastore.
+A fase 1 continua valendo: hash FNV-1a, rehash acima de 0,75 e testes de 100 mil chaves. Ainda não há thread, TTL nem LRU.
 
 ## Build no Fedora
 
@@ -37,11 +37,12 @@ O binário de teste fica em `build/mini-redis-tests`. Os alvos `mini-redis-serve
 ## Layout atual
 
 ```text
-include/common/   status, alloc, log
-include/core/     hashtable
-src/common/       implementação da fundação
-src/core/         tabela hash
-tests/            fundação e hash table
+include/common/    status, alloc, log, bytes
+include/core/      value, hashtable, datastore
+include/commands/  parser, executor
+src/               implementação
+tests/             fundação, hash, datastore e parser
+docs/protocol.md   framing e comandos desta fase
 ```
 
 ## Contrato de memória da tabela
