@@ -2,7 +2,7 @@
 
 TCP IPv4, por padrão `127.0.0.1:6379`. Um comando por linha, terminado em `\n` (`\r\n` também vale). A conexão fica aberta para o próximo comando. O servidor lê até o delimitador: um `recv` pode trazer um pedaço de linha ou várias linhas.
 
-Linha maior que o teto (padrão 1 MiB + 4 KiB, configurável com `--max-line`) gera `-ERR line too long` e a conexão fecha. Cliente ocioso por 30 segundos também é desconectado, porque o processo atende uma conexão por vez.
+Linha maior que o teto (padrão 1 MiB + 4 KiB, configurável com `--max-line`) gera `-ERR line too long` e a conexão fecha. Cliente ocioso por 30 segundos também é desconectado: ele ocupa um worker do pool até esse prazo.
 
 `0.0.0.0` só é aceito com `--public`. Este servidor é educacional.
 
@@ -44,4 +44,4 @@ $-1\r\n
 | `DEL chave` | `:1` se removeu, `:0` se não existia |
 | `EXISTS chave` | `:1` ou `:0` |
 
-`INCR`, listas, TTL e `SAVE` ficam para as fases seguintes. O atendimento ainda é sequencial: o próximo cliente entra quando o anterior fecha.
+`INCR`, listas, TTL e `SAVE` ficam para as fases seguintes. Vários clientes podem estar conectados ao mesmo tempo. O pool é fixo (`--workers`, padrão 4) e a fila de conexões também (`--max-clients`, padrão 128). Um cliente ocioso segura um worker, não o processo inteiro.
