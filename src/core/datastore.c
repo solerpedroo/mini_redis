@@ -2,7 +2,22 @@
 
 #include "core/value.h"
 
+#include <pthread.h>
 #include <string.h>
+
+/* O mutex padrão não é recursivo: estas funções não podem chamar a API pública. */
+static mr_status db_lock(mr_datastore *db)
+{
+    if (pthread_mutex_lock(&db->lock) != 0) {
+        return MR_ERR_IO;
+    }
+    return MR_OK;
+}
+
+static void db_unlock(mr_datastore *db)
+{
+    (void)pthread_mutex_unlock(&db->lock);
+}
 
 static mr_status validate_key(const char *key, size_t key_len)
 {
@@ -67,6 +82,11 @@ mr_status mr_store_init(mr_datastore *db, size_t max_memory_bytes)
     if (status != MR_OK) {
         return status;
     }
+    if (pthread_mutex_init(&db->lock, NULL) != 0) {
+        mr_ht_destroy(&db->table);
+        return MR_ERR_IO;
+    }
+    db->lock_ready = 1;
     db->max_memory_bytes = max_memory_bytes;
     db->used_bytes = 0;
     return MR_OK;
@@ -77,13 +97,18 @@ void mr_store_destroy(mr_datastore *db)
     if (db == NULL) {
         return;
     }
+    /* Quem destrói garante que nenhum worker ainda entra aqui. */
+    if (db->lock_ready) {
+        pthread_mutex_destroy(&db->lock);
+        db->lock_ready = 0;
+    }
     mr_ht_destroy(&db->table);
     db->used_bytes = 0;
     db->max_memory_bytes = 0;
 }
 
-mr_status mr_store_set(mr_datastore *db, const char *key, size_t key_len,
-                       const void *value, size_t value_len)
+static mr_status set_locked(mr_datastore *db, const char *key, size_t key_len,
+                            const void *value, size_t value_len)
 {
     mr_entry *entry;
     mr_value created;
@@ -153,8 +178,32 @@ mr_status mr_store_set(mr_datastore *db, const char *key, size_t key_len,
     return MR_OK;
 }
 
-mr_status mr_store_get_copy(mr_datastore *db, const char *key, size_t key_len,
-                            mr_bytes *out)
+mr_status mr_store_set(mr_datastore *db, const char *key, size_t key_len,
+                       const void *value, size_t value_len)
+{
+    mr_status status;
+
+    if (!store_ready(db)) {
+        return MR_ERR_INVALID;
+    }
+    status = validate_key(key, key_len);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = validate_value(value, value_len);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = db_lock(db);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = set_locked(db, key, key_len, value, value_len);
+    db_unlock(db);
+    return status;
+}
+
+static mr_status get_locked(mr_datastore *db, const char *key, size_t key_len, mr_bytes *out)
 {
     mr_entry *entry;
     mr_status status;
@@ -179,8 +228,30 @@ mr_status mr_store_get_copy(mr_datastore *db, const char *key, size_t key_len,
     return mr_bytes_copy(out, entry->value.as.string.data, entry->value.as.string.length);
 }
 
-mr_status mr_store_del(mr_datastore *db, const char *key, size_t key_len,
-                       bool *was_removed)
+mr_status mr_store_get_copy(mr_datastore *db, const char *key, size_t key_len,
+                            mr_bytes *out)
+{
+    mr_status status;
+
+    if (!store_ready(db) || out == NULL) {
+        return MR_ERR_INVALID;
+    }
+    status = validate_key(key, key_len);
+    if (status != MR_OK) {
+        return status;
+    }
+    out->data = NULL;
+    out->length = 0;
+    status = db_lock(db);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = get_locked(db, key, key_len, out);
+    db_unlock(db);
+    return status;
+}
+
+static mr_status del_locked(mr_datastore *db, const char *key, size_t key_len, bool *was_removed)
 {
     mr_entry *entry;
     mr_status status;
@@ -213,8 +284,28 @@ mr_status mr_store_del(mr_datastore *db, const char *key, size_t key_len,
     return MR_OK;
 }
 
-mr_status mr_store_exists(mr_datastore *db, const char *key, size_t key_len,
-                          bool *exists)
+mr_status mr_store_del(mr_datastore *db, const char *key, size_t key_len,
+                       bool *was_removed)
+{
+    mr_status status;
+
+    if (!store_ready(db) || was_removed == NULL) {
+        return MR_ERR_INVALID;
+    }
+    status = validate_key(key, key_len);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = db_lock(db);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = del_locked(db, key, key_len, was_removed);
+    db_unlock(db);
+    return status;
+}
+
+static mr_status exists_locked(mr_datastore *db, const char *key, size_t key_len, bool *exists)
 {
     mr_status status;
 
@@ -228,4 +319,25 @@ mr_status mr_store_exists(mr_datastore *db, const char *key, size_t key_len,
 
     *exists = mr_ht_find(&db->table, key, key_len) != NULL;
     return MR_OK;
+}
+
+mr_status mr_store_exists(mr_datastore *db, const char *key, size_t key_len,
+                          bool *exists)
+{
+    mr_status status;
+
+    if (!store_ready(db) || exists == NULL) {
+        return MR_ERR_INVALID;
+    }
+    status = validate_key(key, key_len);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = db_lock(db);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = exists_locked(db, key, key_len, exists);
+    db_unlock(db);
+    return status;
 }
