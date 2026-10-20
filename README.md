@@ -2,7 +2,7 @@
 
 Servidor de dados em memória, em C17, inspirado no Redis. O núcleo usa estruturas próprias: a primeira delas é uma tabela hash com encadeamento separado. Não há compatibilidade com o protocolo RESP nem com o `redis-server`.
 
-Este repositório está na **fase 3**. O servidor TCP atende um cliente por vez em `127.0.0.1:6379`, e o `mini-redis-cli` fala o protocolo da fase 2. Cache, snapshot e threads vêm depois, como descreve `IMPLEMENTATION_PLAN.md`.
+Este repositório está na **fase 4**. O servidor TCP escuta em `127.0.0.1:6379` com um pool fixo de workers, e o `mini-redis-cli` fala o protocolo da fase 2. Cache e snapshot vêm depois, como descreve `IMPLEMENTATION_PLAN.md`.
 
 ## O que esta fase entrega
 
@@ -11,16 +11,17 @@ Este repositório está na **fase 3**. O servidor TCP atende um cliente por vez 
 - Teto opcional de memória (`max_memory_bytes`). É a soma dos tamanhos de chaves e valores, não o RSS. Zero desliga o teto. Estourar o teto devolve erro e mantém o valor antigo.
 - Parser de linha com aspas e escapes `\\ \" \n \r \t`.
 - Respostas no framing descrito em `docs/protocol.md`.
-- Servidor e CLI separados. Várias linhas no mesmo `recv`, linha cortada em vários `send` e escrita parcial são tratadas. SIGINT/SIGTERM só armam uma flag; o processo fecha o socket no laço principal.
+- Servidor e CLI separados. Várias linhas no mesmo `recv`, linha cortada em vários `send` e escrita parcial são tratadas. SIGINT/SIGTERM só armam uma flag; `mr_server_run` junta os workers antes de voltar.
+- Pool fixo (`--workers`, padrão 4) e fila limitada (`--max-clients`, padrão 128). O mutex do datastore cobre só SET/GET/DEL/EXISTS. `recv` e `send` ficam fora dele.
 
-Ainda não há thread, TTL nem LRU. Um cliente lento segura a fila até o timeout de 30 segundos.
+Ainda não há TTL nem LRU. Um cliente ocioso segura um worker por até 30 segundos. Dois CLIs podem falar com o servidor ao mesmo tempo.
 
 ## Build no Fedora
 
 Dependências:
 
 ```bash
-sudo dnf install gcc cmake make libasan libubsan
+sudo dnf install gcc cmake make libasan libubsan libtsan
 ```
 
 Debug com AddressSanitizer e UndefinedBehaviorSanitizer:
@@ -31,18 +32,26 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
+ThreadSanitizer vai num build à parte (não combina com ASan). `libtsan` precisa estar instalado:
+
+```bash
+cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=Debug -DMR_ENABLE_SANITIZERS=OFF -DMR_ENABLE_TSAN=ON
+cmake --build build-tsan --parallel
+ctest --test-dir build-tsan --output-on-failure
+```
+
 ## Executar
 
 ```bash
-./build/mini-redis-server --bind 127.0.0.1 --port 6379
+./build/mini-redis-server --bind 127.0.0.1 --port 6379 --workers 4 --max-clients 128
 ./build/mini-redis-cli --host 127.0.0.1 --port 6379
 ```
 
-No prompt: `SET nome Pedro`, `GET nome`, `DEL nome`, `quit`. Em outro terminal, um segundo `mini-redis-cli` lê a mesma chave depois que o primeiro solta a conexão. Um comando avulso também funciona: `./build/mini-redis-cli --port 6379 PING`.
+No prompt: `SET nome Pedro`, `GET nome`, `DEL nome`, `quit`. Outro `mini-redis-cli` pode usar a mesma chave ao mesmo tempo. Um comando avulso também funciona: `./build/mini-redis-cli --port 6379 PING`.
 
 `mini-redis-benchmark` ainda não existe.
 
-`libasan` e `libubsan` são necessários só para `-DMR_ENABLE_SANITIZERS=ON`. Sem eles o link do build com sanitizer falha; os testes também podem ser gerados com `-DMR_ENABLE_SANITIZERS=OFF`.
+`libasan` e `libubsan` são necessários só para `-DMR_ENABLE_SANITIZERS=ON`. `libtsan` só para `-DMR_ENABLE_TSAN=ON`. Sem a biblioteca o link falha; os testes também podem ser gerados com os dois flags em `OFF`.
 
 ## Layout atual
 
@@ -53,7 +62,7 @@ include/commands/  parser, executor
 include/network/   sockets e servidor
 src/main.c         binário do servidor
 client/main.c      binário da CLI
-tests/             unitários e integration_tcp.py
+tests/             unitários, integration_tcp.py e integration_concurrency.py
 docs/protocol.md   framing, comandos e transporte
 ```
 
