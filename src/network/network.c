@@ -107,7 +107,7 @@ mr_status mr_tcp_listen(const char *address, uint16_t port, int allow_public, in
     }
     if (set_reuseaddr(fd) != 0 ||
         bind(fd, (struct sockaddr *)&addr, sizeof addr) != 0 ||
-        listen(fd, 16) != 0 ||
+        listen(fd, 128) != 0 ||
         mr_socket_set_timeouts(fd, MR_ACCEPT_TIMEOUT_MS, -1) != MR_OK) {
         mr_log(MR_LOG_ERROR, "listen em %s:%u: %s", address, (unsigned)port, strerror(errno));
         mr_socket_close(fd);
