@@ -463,10 +463,10 @@ mini-redis/
 
 ### Fase 2 — Datastore + comandos MVP
 
-- [ ] Implementar `mr_value` do tipo STRING.
-- [ ] Implementar API de datastore e os comandos `PING`, `SET`, `GET`, `DEL`, `EXISTS`.
-- [ ] Parser textual com quotes/escapes e respostas com framing.
-- [ ] Testar chaves inexistentes, string vazia, aspas, limites, falhas de memória e operações repetidas.
+- [x] Implementar `mr_value` do tipo STRING.
+- [x] Implementar API de datastore e os comandos `PING`, `SET`, `GET`, `DEL`, `EXISTS`.
+- [x] Parser textual com quotes/escapes e respostas com framing.
+- [x] Testar chaves inexistentes, string vazia, aspas, limites, falhas de memória e operações repetidas.
 
 **Aceite:** dispatcher executa operações localmente por testes, sem necessidade de networking.
 
