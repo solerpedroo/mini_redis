@@ -1,0 +1,344 @@
+#include "commands/executor.h"
+
+#include "common/alloc.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int name_is(const mr_command *cmd, const char *literal)
+{
+    size_t i;
+    size_t n = strlen(literal);
+
+    if (cmd->argc == 0 || cmd->args[0] == NULL || cmd->arg_len[0] != n) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        unsigned char ch = (unsigned char)cmd->args[0][i];
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = (unsigned char)(ch - (unsigned char)'A' + (unsigned char)'a');
+        }
+        if (ch != (unsigned char)literal[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static mr_status copy_text(mr_response *out, mr_response_kind kind, const char *text)
+{
+    size_t len = strlen(text);
+    char *owned = mr_malloc(len + 1);
+
+    if (owned == NULL) {
+        return MR_ERR_NOMEM;
+    }
+    memcpy(owned, text, len + 1);
+    out->kind = kind;
+    out->text = owned;
+    out->text_len = len;
+    out->integer = 0;
+    return MR_OK;
+}
+
+static mr_status reply_error(mr_response *out, const char *message)
+{
+    return copy_text(out, MR_RESP_ERROR, message);
+}
+
+static mr_status reply_status(mr_response *out, const char *message)
+{
+    return copy_text(out, MR_RESP_STATUS, message);
+}
+
+static mr_status reply_bulk(mr_response *out, const void *data, size_t len)
+{
+    char *owned;
+
+    if (len == SIZE_MAX) {
+        return MR_ERR_LIMIT;
+    }
+    owned = mr_malloc(len + 1);
+    if (owned == NULL) {
+        return MR_ERR_NOMEM;
+    }
+    if (len > 0 && data != NULL) {
+        memcpy(owned, data, len);
+    }
+    owned[len] = '\0';
+    out->kind = MR_RESP_BULK;
+    out->text = owned;
+    out->text_len = len;
+    out->integer = 0;
+    return MR_OK;
+}
+
+static mr_status reply_integer(mr_response *out, int64_t value)
+{
+    out->kind = MR_RESP_INTEGER;
+    out->text = NULL;
+    out->text_len = 0;
+    out->integer = value;
+    return MR_OK;
+}
+
+static mr_status reply_from_store(mr_response *out, mr_status status)
+{
+    switch (status) {
+    case MR_ERR_NOMEM:
+        return reply_error(out, "out of memory");
+    case MR_ERR_LIMIT:
+        return reply_error(out, "limit exceeded");
+    case MR_ERR_INVALID:
+        return reply_error(out, "invalid key");
+    case MR_ERR_TYPE:
+        return reply_error(out, "wrong type");
+    case MR_ERR_NOT_FOUND:
+        return reply_error(out, "not found");
+    default:
+        return reply_error(out, "error");
+    }
+}
+
+static mr_status cmd_ping(const mr_command *cmd, mr_response *out)
+{
+    if (cmd->argc != 1) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    return reply_status(out, "PONG");
+}
+
+static mr_status cmd_set(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    mr_status status;
+
+    if (cmd->argc != 3) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    status = mr_store_set(db, cmd->args[1], cmd->arg_len[1], cmd->args[2], cmd->arg_len[2]);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    return reply_status(out, "OK");
+}
+
+static mr_status cmd_get(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    mr_bytes value = {0};
+    mr_status status;
+
+    if (cmd->argc != 2) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    status = mr_store_get_copy(db, cmd->args[1], cmd->arg_len[1], &value);
+    if (status == MR_ERR_NOT_FOUND) {
+        out->kind = MR_RESP_NIL;
+        return MR_OK;
+    }
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    status = reply_bulk(out, value.data, value.length);
+    mr_bytes_free(&value);
+    return status;
+}
+
+static mr_status cmd_del(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    bool removed = false;
+    mr_status status;
+
+    if (cmd->argc != 2) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    status = mr_store_del(db, cmd->args[1], cmd->arg_len[1], &removed);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    return reply_integer(out, removed ? 1 : 0);
+}
+
+static mr_status cmd_exists(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    bool present = false;
+    mr_status status;
+
+    if (cmd->argc != 2) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    status = mr_store_exists(db, cmd->args[1], cmd->arg_len[1], &present);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    return reply_integer(out, present ? 1 : 0);
+}
+
+void mr_response_destroy(mr_response *response)
+{
+    if (response == NULL) {
+        return;
+    }
+    mr_free(response->text);
+    memset(response, 0, sizeof(*response));
+}
+
+mr_status mr_execute_command(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    if (db == NULL || cmd == NULL || out == NULL || cmd->argc == 0) {
+        return MR_ERR_INVALID;
+    }
+    memset(out, 0, sizeof(*out));
+
+    if (name_is(cmd, "ping")) {
+        return cmd_ping(cmd, out);
+    }
+    if (name_is(cmd, "set")) {
+        return cmd_set(db, cmd, out);
+    }
+    if (name_is(cmd, "get")) {
+        return cmd_get(db, cmd, out);
+    }
+    if (name_is(cmd, "del")) {
+        return cmd_del(db, cmd, out);
+    }
+    if (name_is(cmd, "exists")) {
+        return cmd_exists(db, cmd, out);
+    }
+    return reply_error(out, "unknown command");
+}
+
+static mr_status enc_reserve(unsigned char **buf, size_t *len, size_t *cap, size_t extra)
+{
+    size_t need;
+    size_t next;
+    unsigned char *grown;
+
+    if (extra > MR_RESPONSE_MAX_BYTES || *len > MR_RESPONSE_MAX_BYTES - extra) {
+        return MR_ERR_LIMIT;
+    }
+    need = *len + extra;
+    if (need <= *cap) {
+        return MR_OK;
+    }
+
+    next = (*cap == 0) ? 64 : *cap;
+    while (next < need) {
+        if (next > MR_RESPONSE_MAX_BYTES / 2) {
+            next = need;
+            break;
+        }
+        next *= 2;
+    }
+    if (next > MR_RESPONSE_MAX_BYTES) {
+        return MR_ERR_LIMIT;
+    }
+    grown = mr_realloc(*buf, next);
+    if (grown == NULL) {
+        return MR_ERR_NOMEM;
+    }
+    *buf = grown;
+    *cap = next;
+    return MR_OK;
+}
+
+static mr_status enc_append(unsigned char **buf, size_t *len, size_t *cap,
+                            const void *data, size_t n)
+{
+    mr_status status = enc_reserve(buf, len, cap, n);
+    if (status != MR_OK) {
+        return status;
+    }
+    if (n > 0) {
+        memcpy(*buf + *len, data, n);
+        *len += n;
+    }
+    return MR_OK;
+}
+
+static mr_status enc_cstr(unsigned char **buf, size_t *len, size_t *cap, const char *text)
+{
+    return enc_append(buf, len, cap, text, strlen(text));
+}
+
+mr_status mr_response_encode(const mr_response *response, mr_bytes *out)
+{
+    unsigned char *buf = NULL;
+    size_t len = 0;
+    size_t cap = 0;
+    mr_status status = MR_OK;
+    char header[64];
+    int written;
+
+    if (response == NULL || out == NULL) {
+        return MR_ERR_INVALID;
+    }
+    out->data = NULL;
+    out->length = 0;
+
+    switch (response->kind) {
+    case MR_RESP_STATUS:
+        if (response->text == NULL) {
+            return MR_ERR_INVALID;
+        }
+        status = enc_cstr(&buf, &len, &cap, "+");
+        if (status == MR_OK) {
+            status = enc_append(&buf, &len, &cap, response->text, response->text_len);
+        }
+        if (status == MR_OK) {
+            status = enc_cstr(&buf, &len, &cap, "\r\n");
+        }
+        break;
+    case MR_RESP_ERROR:
+        if (response->text == NULL) {
+            return MR_ERR_INVALID;
+        }
+        status = enc_cstr(&buf, &len, &cap, "-ERR ");
+        if (status == MR_OK) {
+            status = enc_append(&buf, &len, &cap, response->text, response->text_len);
+        }
+        if (status == MR_OK) {
+            status = enc_cstr(&buf, &len, &cap, "\r\n");
+        }
+        break;
+    case MR_RESP_INTEGER:
+        written = snprintf(header, sizeof header, ":%lld\r\n", (long long)response->integer);
+        if (written < 0 || (size_t)written >= sizeof header) {
+            return MR_ERR_INVALID;
+        }
+        status = enc_append(&buf, &len, &cap, header, (size_t)written);
+        break;
+    case MR_RESP_NIL:
+        status = enc_cstr(&buf, &len, &cap, "$-1\r\n");
+        break;
+    case MR_RESP_BULK:
+        written = snprintf(header, sizeof header, "$%zu\r\n", response->text_len);
+        if (written < 0 || (size_t)written >= sizeof header) {
+            return MR_ERR_INVALID;
+        }
+        status = enc_append(&buf, &len, &cap, header, (size_t)written);
+        if (status == MR_OK && response->text_len > 0) {
+            if (response->text == NULL) {
+                mr_free(buf);
+                return MR_ERR_INVALID;
+            }
+            status = enc_append(&buf, &len, &cap, response->text, response->text_len);
+        }
+        if (status == MR_OK) {
+            status = enc_cstr(&buf, &len, &cap, "\r\n");
+        }
+        break;
+    case MR_RESP_NONE:
+    default:
+        mr_free(buf);
+        return MR_ERR_INVALID;
+    }
+
+    if (status != MR_OK) {
+        mr_free(buf);
+        return status;
+    }
+
+    out->data = buf;
+    out->length = len;
+    return MR_OK;
+}
