@@ -1,6 +1,12 @@
-# Protocolo textual v1 (subconjunto da fase 2)
+# Protocolo textual v1
 
-Um comando por linha, sem o `\n` final. O parser também trata espaço, tab, `\r` e `\n` como separadores. Ainda não há soquete: o executor roda em processo, chamado pelos testes.
+TCP IPv4, por padrão `127.0.0.1:6379`. Um comando por linha, terminado em `\n` (`\r\n` também vale). A conexão fica aberta para o próximo comando. O servidor lê até o delimitador: um `recv` pode trazer um pedaço de linha ou várias linhas.
+
+Linha maior que o teto (padrão 1 MiB + 4 KiB, configurável com `--max-line`) gera `-ERR line too long` e a conexão fecha. Cliente ocioso por 30 segundos também é desconectado, porque o processo atende uma conexão por vez.
+
+`0.0.0.0` só é aceito com `--public`. Este servidor é educacional.
+
+O parser trata espaço, tab, `\r` e `\n` como separadores.
 
 O nome do comando ignora maiúsculas e minúsculas. Chave e valor não ignoram.
 
@@ -38,4 +44,4 @@ $-1\r\n
 | `DEL chave` | `:1` se removeu, `:0` se não existia |
 | `EXISTS chave` | `:1` ou `:0` |
 
-`INCR`, listas, TTL, `SAVE` e o servidor TCP ficam para as fases seguintes.
+`INCR`, listas, TTL e `SAVE` ficam para as fases seguintes. O atendimento ainda é sequencial: o próximo cliente entra quando o anterior fecha.
