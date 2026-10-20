@@ -171,6 +171,7 @@ void mr_entry_free(mr_entry *entry)
     if (entry == NULL) {
         return;
     }
+    mr_value_destroy(&entry->value);
     mr_free(entry->key);
     entry->key = NULL;
     entry->bucket_next = NULL;
