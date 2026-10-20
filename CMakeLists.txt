@@ -29,6 +29,8 @@ add_library(mini_redis_core
     src/core/datastore.c
     src/commands/parser.c
     src/commands/executor.c
+    src/network/network.c
+    src/network/server.c
 )
 target_include_directories(mini_redis_core
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -45,7 +47,26 @@ add_executable(mini-redis-tests
 )
 target_link_libraries(mini-redis-tests PRIVATE mini_redis_core)
 
+add_executable(mini-redis-server src/main.c)
+target_link_libraries(mini-redis-server PRIVATE mini_redis_core)
+
+add_executable(mini-redis-cli client/main.c)
+target_link_libraries(mini-redis-cli PRIVATE mini_redis_core)
+
 add_test(NAME foundation COMMAND mini-redis-tests foundation)
 add_test(NAME hashtable COMMAND mini-redis-tests hashtable)
 add_test(NAME datastore COMMAND mini-redis-tests datastore)
 add_test(NAME parser COMMAND mini-redis-tests parser)
+
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(
+        NAME integration_tcp
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/tests/integration_tcp.py
+                $<TARGET_FILE:mini-redis-server>
+                $<TARGET_FILE:mini-redis-cli>
+    )
+else()
+    message(STATUS "Python3 nao encontrado; teste integration_tcp desativado")
+endif()
