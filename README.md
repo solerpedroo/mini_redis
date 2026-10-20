@@ -2,7 +2,7 @@
 
 Servidor de dados em memória, em C17, inspirado no Redis. O núcleo usa estruturas próprias: a primeira delas é uma tabela hash com encadeamento separado. Não há compatibilidade com o protocolo RESP nem com o `redis-server`.
 
-Este repositório está na **fase 2**. A tabela hash guarda strings, e o dispatcher local executa `PING`, `SET`, `GET`, `DEL` e `EXISTS`. Soquete TCP, cache e snapshot vêm nas fases seguintes, descritas em `IMPLEMENTATION_PLAN.md`.
+Este repositório está na **fase 3**. O servidor TCP atende um cliente por vez em `127.0.0.1:6379`, e o `mini-redis-cli` fala o protocolo da fase 2. Cache, snapshot e threads vêm depois, como descreve `IMPLEMENTATION_PLAN.md`.
 
 ## O que esta fase entrega
 
@@ -11,8 +11,9 @@ Este repositório está na **fase 2**. A tabela hash guarda strings, e o dispatc
 - Teto opcional de memória (`max_memory_bytes`). É a soma dos tamanhos de chaves e valores, não o RSS. Zero desliga o teto. Estourar o teto devolve erro e mantém o valor antigo.
 - Parser de linha com aspas e escapes `\\ \" \n \r \t`.
 - Respostas no framing descrito em `docs/protocol.md`.
+- Servidor e CLI separados. Várias linhas no mesmo `recv`, linha cortada em vários `send` e escrita parcial são tratadas. SIGINT/SIGTERM só armam uma flag; o processo fecha o socket no laço principal.
 
-A fase 1 continua valendo: hash FNV-1a, rehash acima de 0,75 e testes de 100 mil chaves. Ainda não há thread, TTL nem LRU.
+Ainda não há thread, TTL nem LRU. Um cliente lento segura a fila até o timeout de 30 segundos.
 
 ## Build no Fedora
 
@@ -30,7 +31,16 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-O binário de teste fica em `build/mini-redis-tests`. Os alvos `mini-redis-server`, `mini-redis-cli` e `mini-redis-benchmark` ainda não existem.
+## Executar
+
+```bash
+./build/mini-redis-server --bind 127.0.0.1 --port 6379
+./build/mini-redis-cli --host 127.0.0.1 --port 6379
+```
+
+No prompt: `SET nome Pedro`, `GET nome`, `DEL nome`, `quit`. Em outro terminal, um segundo `mini-redis-cli` lê a mesma chave depois que o primeiro solta a conexão. Um comando avulso também funciona: `./build/mini-redis-cli --port 6379 PING`.
+
+`mini-redis-benchmark` ainda não existe.
 
 `libasan` e `libubsan` são necessários só para `-DMR_ENABLE_SANITIZERS=ON`. Sem eles o link do build com sanitizer falha; os testes também podem ser gerados com `-DMR_ENABLE_SANITIZERS=OFF`.
 
@@ -40,9 +50,11 @@ O binário de teste fica em `build/mini-redis-tests`. Os alvos `mini-redis-serve
 include/common/    status, alloc, log, bytes
 include/core/      value, hashtable, datastore
 include/commands/  parser, executor
-src/               implementação
-tests/             fundação, hash, datastore e parser
-docs/protocol.md   framing e comandos desta fase
+include/network/   sockets e servidor
+src/main.c         binário do servidor
+client/main.c      binário da CLI
+tests/             unitários e integration_tcp.py
+docs/protocol.md   framing, comandos e transporte
 ```
 
 ## Contrato de memória da tabela
