@@ -10,6 +10,12 @@
 
 #include <signal.h>
 #include <string.h>
+#include <sys/socket.h>
+
+#define MR_DEFAULT_WORKERS 4u
+#define MR_MAX_WORKERS 64u
+#define MR_DEFAULT_CLIENTS 128u
+#define MR_MAX_CLIENTS 1024u
 
 /* Um cliente ocioso não pode ocupar o único atendimento para sempre. */
 #define MR_CLIENT_TIMEOUT_MS 30000
@@ -157,11 +163,207 @@ static void serve_client(mr_server *server, int fd)
     mr_free(buf);
 }
 
+static void *worker_main(void *arg);
+
+static void queue_stop(mr_server *server)
+{
+    size_t i;
+
+    if (!server->queue_ready) {
+        return;
+    }
+
+    pthread_mutex_lock(&server->queue_mu);
+    server->queue_closed = 1;
+    /* Não começa sessão nova no meio do encerramento. */
+    while (server->queue_count > 0) {
+        int fd = server->queue_fds[server->queue_head];
+        server->queue_head = (server->queue_head + 1) % server->queue_cap;
+        server->queue_count--;
+        mr_socket_close(fd);
+    }
+    if (server->active_fds != NULL) {
+        for (i = 0; i < server->worker_threads; i++) {
+            if (server->active_fds[i] >= 0) {
+                /* Acorda o recv do worker sem fechar o fd duas vezes. */
+                (void)shutdown(server->active_fds[i], SHUT_RDWR);
+            }
+        }
+    }
+    pthread_cond_broadcast(&server->queue_not_empty);
+    pthread_cond_broadcast(&server->queue_not_full);
+    pthread_mutex_unlock(&server->queue_mu);
+
+    for (i = 0; i < server->worker_count; i++) {
+        pthread_join(server->workers[i], NULL);
+    }
+    server->worker_count = 0;
+
+    pthread_cond_destroy(&server->queue_not_full);
+    pthread_cond_destroy(&server->queue_not_empty);
+    pthread_mutex_destroy(&server->queue_mu);
+    mr_free(server->queue_fds);
+    mr_free(server->workers);
+    mr_free(server->worker_starts);
+    mr_free(server->active_fds);
+    server->queue_fds = NULL;
+    server->workers = NULL;
+    server->worker_starts = NULL;
+    server->active_fds = NULL;
+    server->queue_ready = 0;
+}
+
+static int queue_push(mr_server *server, int fd)
+{
+    pthread_mutex_lock(&server->queue_mu);
+    while (server->queue_count == server->queue_cap && !server->queue_closed && !stop_requested()) {
+        pthread_cond_wait(&server->queue_not_full, &server->queue_mu);
+    }
+    if (server->queue_closed || stop_requested()) {
+        pthread_mutex_unlock(&server->queue_mu);
+        mr_socket_close(fd);
+        return -1;
+    }
+    server->queue_fds[(server->queue_head + server->queue_count) % server->queue_cap] = fd;
+    server->queue_count++;
+    pthread_cond_signal(&server->queue_not_empty);
+    pthread_mutex_unlock(&server->queue_mu);
+    return 0;
+}
+
+static int queue_pop(mr_server *server)
+{
+    int fd;
+
+    pthread_mutex_lock(&server->queue_mu);
+    while (server->queue_count == 0 && !server->queue_closed) {
+        pthread_cond_wait(&server->queue_not_empty, &server->queue_mu);
+    }
+    if (server->queue_count == 0) {
+        pthread_mutex_unlock(&server->queue_mu);
+        return -1;
+    }
+    fd = server->queue_fds[server->queue_head];
+    server->queue_head = (server->queue_head + 1) % server->queue_cap;
+    server->queue_count--;
+    pthread_cond_signal(&server->queue_not_full);
+    pthread_mutex_unlock(&server->queue_mu);
+    return fd;
+}
+
+static void *worker_main(void *arg)
+{
+    mr_worker_start *start = arg;
+    mr_server *server = start->server;
+    size_t index = start->index;
+
+    for (;;) {
+        int fd = queue_pop(server);
+        if (fd < 0) {
+            break;
+        }
+        pthread_mutex_lock(&server->queue_mu);
+        server->active_fds[index] = fd;
+        pthread_mutex_unlock(&server->queue_mu);
+
+        serve_client(server, fd);
+
+        pthread_mutex_lock(&server->queue_mu);
+        server->active_fds[index] = -1;
+        pthread_mutex_unlock(&server->queue_mu);
+        mr_socket_close(fd);
+    }
+    return NULL;
+}
+
+static mr_status start_workers(mr_server *server)
+{
+    size_t i;
+
+    server->queue_fds = mr_calloc(server->max_clients, sizeof(*server->queue_fds));
+    server->workers = mr_calloc(server->worker_threads, sizeof(*server->workers));
+    server->worker_starts = mr_calloc(server->worker_threads, sizeof(*server->worker_starts));
+    server->active_fds = mr_calloc(server->worker_threads, sizeof(*server->active_fds));
+    if (server->queue_fds == NULL || server->workers == NULL ||
+        server->worker_starts == NULL || server->active_fds == NULL) {
+        mr_free(server->queue_fds);
+        mr_free(server->workers);
+        mr_free(server->worker_starts);
+        mr_free(server->active_fds);
+        server->queue_fds = NULL;
+        server->workers = NULL;
+        server->worker_starts = NULL;
+        server->active_fds = NULL;
+        return MR_ERR_NOMEM;
+    }
+    for (i = 0; i < server->worker_threads; i++) {
+        server->active_fds[i] = -1;
+        server->worker_starts[i].server = server;
+        server->worker_starts[i].index = i;
+    }
+    if (pthread_mutex_init(&server->queue_mu, NULL) != 0) {
+        mr_free(server->queue_fds);
+        mr_free(server->workers);
+        mr_free(server->worker_starts);
+        mr_free(server->active_fds);
+        server->queue_fds = NULL;
+        server->workers = NULL;
+        server->worker_starts = NULL;
+        server->active_fds = NULL;
+        return MR_ERR_IO;
+    }
+    if (pthread_cond_init(&server->queue_not_empty, NULL) != 0) {
+        pthread_mutex_destroy(&server->queue_mu);
+        mr_free(server->queue_fds);
+        mr_free(server->workers);
+        mr_free(server->worker_starts);
+        mr_free(server->active_fds);
+        server->queue_fds = NULL;
+        server->workers = NULL;
+        server->worker_starts = NULL;
+        server->active_fds = NULL;
+        return MR_ERR_IO;
+    }
+    if (pthread_cond_init(&server->queue_not_full, NULL) != 0) {
+        pthread_cond_destroy(&server->queue_not_empty);
+        pthread_mutex_destroy(&server->queue_mu);
+        mr_free(server->queue_fds);
+        mr_free(server->workers);
+        mr_free(server->worker_starts);
+        mr_free(server->active_fds);
+        server->queue_fds = NULL;
+        server->workers = NULL;
+        server->worker_starts = NULL;
+        server->active_fds = NULL;
+        return MR_ERR_IO;
+    }
+
+    server->queue_cap = server->max_clients;
+    server->queue_count = 0;
+    server->queue_head = 0;
+    server->queue_closed = 0;
+    server->queue_ready = 1;
+    server->worker_count = 0;
+
+    for (i = 0; i < server->worker_threads; i++) {
+        if (pthread_create(&server->workers[i], NULL, worker_main, &server->worker_starts[i]) != 0) {
+            mr_log(MR_LOG_ERROR, "pthread_create falhou");
+            server->worker_count = i;
+            queue_stop(server);
+            return MR_ERR_IO;
+        }
+    }
+    server->worker_count = server->worker_threads;
+    return MR_OK;
+}
+
 mr_status mr_server_init(mr_server *server, const mr_server_config *cfg, mr_datastore *db)
 {
     const char *address;
     size_t max_line;
     size_t address_len;
+    size_t workers;
+    size_t clients;
     int fd = -1;
     mr_status status;
 
@@ -188,29 +390,40 @@ mr_status mr_server_init(mr_server *server, const mr_server_config *cfg, mr_data
         return status;
     }
 
+    workers = cfg->worker_threads == 0 ? MR_DEFAULT_WORKERS : cfg->worker_threads;
+    clients = cfg->max_clients == 0 ? MR_DEFAULT_CLIENTS : cfg->max_clients;
+    if (workers > MR_MAX_WORKERS || clients > MR_MAX_CLIENTS) {
+        mr_socket_close(fd);
+        return MR_ERR_LIMIT;
+    }
+
     memcpy(server->bind_address, address, address_len + 1);
     server->db = db;
     server->listen_fd = fd;
     server->listening = 1;
     server->port = cfg->port;
     server->max_line_bytes = max_line;
-    server->max_clients = cfg->max_clients == 0 ? 128 : cfg->max_clients;
-    server->worker_threads = cfg->worker_threads == 0 ? 1 : cfg->worker_threads;
-    if (server->worker_threads > 1) {
-        mr_log(MR_LOG_INFO,
-               "worker_threads=%zu ignorado nesta fase; atendimento sequencial",
-               server->worker_threads);
-    }
+    server->max_clients = clients;
+    server->worker_threads = workers;
     return MR_OK;
 }
 
 mr_status mr_server_run(mr_server *server)
 {
+    mr_status status = MR_OK;
+
     if (server == NULL || !server->listening || server->db == NULL) {
         return MR_ERR_INVALID;
     }
 
-    mr_log(MR_LOG_INFO, "escutando %s:%u", server->bind_address, (unsigned)server->port);
+    status = start_workers(server);
+    if (status != MR_OK) {
+        return status;
+    }
+
+    mr_log(MR_LOG_INFO, "escutando %s:%u (%zu workers, fila %zu)",
+           server->bind_address, (unsigned)server->port,
+           server->worker_threads, server->max_clients);
     while (!stop_requested()) {
         int client_fd = -1;
         mr_io_event event = mr_tcp_accept(server->listen_fd, &client_fd);
@@ -219,15 +432,17 @@ mr_status mr_server_run(mr_server *server)
             continue;
         }
         if (event != MR_IO_DATA) {
-            return MR_ERR_IO;
+            status = MR_ERR_IO;
+            break;
         }
-
-        serve_client(server, client_fd);
-        mr_socket_close(client_fd);
+        if (queue_push(server, client_fd) != 0) {
+            break;
+        }
     }
 
+    queue_stop(server);
     mr_log(MR_LOG_INFO, "encerrando");
-    return MR_OK;
+    return status;
 }
 
 void mr_server_destroy(mr_server *server)
@@ -235,6 +450,7 @@ void mr_server_destroy(mr_server *server)
     if (server == NULL) {
         return;
     }
+    queue_stop(server);
     if (server->listening) {
         mr_socket_close(server->listen_fd);
         server->listen_fd = -1;
