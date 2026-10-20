@@ -472,11 +472,11 @@ mini-redis/
 
 ### Fase 3 — Servidor TCP + cliente (MVP completo)
 
-- [ ] Criar `network.h` interno para sockets POSIX.
-- [ ] Servidor `127.0.0.1:6379` e CLI TCP separada.
-- [ ] Tratamento de comandos fragmentados, múltiplos comandos, escrita parcial, desconexão e SIGPIPE.
-- [ ] Configurar shutdown por SIGINT/SIGTERM fora do signal handler.
-- [ ] Testes de integração com Python (somente para testar, produto continua em C).
+- [x] Criar `network.h` interno para sockets POSIX.
+- [x] Servidor `127.0.0.1:6379` e CLI TCP separada.
+- [x] Tratamento de comandos fragmentados, múltiplos comandos, escrita parcial, desconexão e SIGPIPE.
+- [x] Configurar shutdown por SIGINT/SIGTERM fora do signal handler.
+- [x] Testes de integração com Python (somente para testar, produto continua em C).
 
 **Aceite:** terminal A inicia servidor, terminais B e C conectam e verificam que dados inseridos por um cliente podem ser recuperados pelo outro. Sucesso com clientes sequenciais é suficiente neste marco.
 
