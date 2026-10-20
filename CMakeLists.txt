@@ -10,14 +10,27 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 # ASan + UBSan no build de teste. Desligar em medições de desempenho (fase 8).
+# TSan vai num build separado: não combina com ASan.
 option(MR_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(MR_ENABLE_TSAN "Enable ThreadSanitizer in a separate build" OFF)
 
 add_compile_options(-Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+
+if(MR_ENABLE_SANITIZERS AND MR_ENABLE_TSAN)
+    message(FATAL_ERROR "ASan e TSan nao podem ser ligados no mesmo build")
+endif()
 
 if(MR_ENABLE_SANITIZERS)
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
 endif()
+
+if(MR_ENABLE_TSAN)
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
+endif()
+
+find_package(Threads REQUIRED)
 
 add_library(mini_redis_core
     src/common/status.c
@@ -35,6 +48,7 @@ add_library(mini_redis_core
 target_include_directories(mini_redis_core
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+target_link_libraries(mini_redis_core PUBLIC Threads::Threads)
 
 enable_testing()
 
@@ -44,6 +58,7 @@ add_executable(mini-redis-tests
     tests/test_hashtable.c
     tests/test_datastore.c
     tests/test_parser.c
+    tests/test_concurrency.c
 )
 target_link_libraries(mini-redis-tests PRIVATE mini_redis_core)
 
@@ -57,6 +72,7 @@ add_test(NAME foundation COMMAND mini-redis-tests foundation)
 add_test(NAME hashtable COMMAND mini-redis-tests hashtable)
 add_test(NAME datastore COMMAND mini-redis-tests datastore)
 add_test(NAME parser COMMAND mini-redis-tests parser)
+add_test(NAME concurrency COMMAND mini-redis-tests concurrency)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
@@ -67,6 +83,13 @@ if(Python3_Interpreter_FOUND)
                 $<TARGET_FILE:mini-redis-server>
                 $<TARGET_FILE:mini-redis-cli>
     )
+    add_test(
+        NAME integration_concurrency
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/tests/integration_concurrency.py
+                $<TARGET_FILE:mini-redis-server>
+    )
+    set_tests_properties(integration_tcp integration_concurrency PROPERTIES RUN_SERIAL TRUE)
 else()
-    message(STATUS "Python3 nao encontrado; teste integration_tcp desativado")
+    message(STATUS "Python3 nao encontrado; integration_tcp e integration_concurrency desativados")
 endif()
