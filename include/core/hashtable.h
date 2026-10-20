@@ -26,11 +26,12 @@
  * A tabela ainda não é thread-safe. O mutex único entra na fase de
  * concorrência, em volta do datastore, não aqui dentro.
  *
- * Valor, TTL e lista LRU ainda não fazem parte da entrada. Entram nas
- * fases 2, 5 e 6, quando o destroy passar a liberar esses campos também.
+ * A entrada carrega o valor. TTL e a lista LRU entram nas fases 5 e 6.
+ * mr_entry_free libera a chave e o valor.
  */
 
 #include "common/status.h"
+#include "core/value.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -43,6 +44,7 @@
 typedef struct mr_entry {
     char *key;
     size_t key_length;
+    mr_value value;
     struct mr_entry *bucket_next;
 } mr_entry;
 
