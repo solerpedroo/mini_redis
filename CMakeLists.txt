@@ -23,7 +23,12 @@ add_library(mini_redis_core
     src/common/status.c
     src/common/alloc.c
     src/common/log.c
+    src/common/bytes.c
+    src/core/value.c
     src/core/hashtable.c
+    src/core/datastore.c
+    src/commands/parser.c
+    src/commands/executor.c
 )
 target_include_directories(mini_redis_core
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -35,8 +40,12 @@ add_executable(mini-redis-tests
     tests/main.c
     tests/test_foundation.c
     tests/test_hashtable.c
+    tests/test_datastore.c
+    tests/test_parser.c
 )
 target_link_libraries(mini-redis-tests PRIVATE mini_redis_core)
 
 add_test(NAME foundation COMMAND mini-redis-tests foundation)
 add_test(NAME hashtable COMMAND mini-redis-tests hashtable)
+add_test(NAME datastore COMMAND mini-redis-tests datastore)
+add_test(NAME parser COMMAND mini-redis-tests parser)
