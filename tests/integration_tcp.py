@@ -147,6 +147,15 @@ def main():
         second = Client(port)
         expect(second.request("GET nome"), b"$5\r\nPedro\r\n", "get do cliente B")
         expect(second.request("EXISTS nome"), b":1\r\n", "exists")
+        expect(second.request("TTL nome"), b":-1\r\n", "ttl sem prazo")
+        expect(second.request("EXPIRE nome 60"), b":1\r\n", "expire")
+        ttl = second.request("TTL nome")
+        if ttl not in (b":60\r\n", b":59\r\n"):
+            fail("ttl apos expire: %r" % ttl)
+        expect(second.request("PERSIST nome"), b":1\r\n", "persist")
+        expect(second.request("TTL nome"), b":-1\r\n", "ttl depois do persist")
+        expect(second.request("EXPIRE nome 0"), b":1\r\n", "expire zero")
+        expect(second.request("GET nome"), b"$-1\r\n", "get apos expire zero")
         second.close()
 
         fragmented = Client(port)
