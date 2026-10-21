@@ -1,6 +1,7 @@
 #include "commands/executor.h"
 
 #include "common/alloc.h"
+#include "persistence/snapshot.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -97,6 +98,10 @@ static mr_status reply_from_store(mr_response *out, mr_status status)
         return reply_error(out, "wrong type");
     case MR_ERR_NOT_FOUND:
         return reply_error(out, "not found");
+    case MR_ERR_IO:
+        return reply_error(out, "io error");
+    case MR_ERR_CORRUPT:
+        return reply_error(out, "corrupt snapshot");
     default:
         return reply_error(out, "error");
     }
@@ -343,6 +348,8 @@ void mr_response_destroy(mr_response *response)
     memset(response, 0, sizeof(*response));
 }
 
+static mr_status cmd_save(mr_datastore *db, const mr_command *cmd, mr_response *out);
+
 mr_status mr_execute_command(mr_datastore *db, const mr_command *cmd, mr_response *out)
 {
     if (db == NULL || cmd == NULL || out == NULL || cmd->argc == 0) {
@@ -395,7 +402,38 @@ mr_status mr_execute_command(mr_datastore *db, const mr_command *cmd, mr_respons
     if (name_is(cmd, "lrange")) {
         return cmd_lrange(db, cmd, out);
     }
+    if (name_is(cmd, "save")) {
+        return cmd_save(db, cmd, out);
+    }
     return reply_error(out, "unknown command");
+}
+
+static mr_status cmd_save(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    char path[512];
+    const char *use;
+    mr_status status;
+
+    if (cmd->argc == 1) {
+        use = mr_snapshot_default_path();
+        if (use == NULL) {
+            return reply_error(out, "no snapshot path");
+        }
+    } else if (cmd->argc == 2) {
+        if (cmd->args[1] == NULL || cmd->arg_len[1] == 0 || cmd->arg_len[1] >= sizeof path) {
+            return reply_error(out, "invalid path");
+        }
+        memcpy(path, cmd->args[1], cmd->arg_len[1]);
+        path[cmd->arg_len[1]] = '\0';
+        use = path;
+    } else {
+        return reply_error(out, "wrong number of arguments");
+    }
+    status = mr_snapshot_save(db, use);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    return reply_status(out, "OK");
 }
 
 static mr_status enc_reserve(unsigned char **buf, size_t *len, size_t *cap, size_t extra)
