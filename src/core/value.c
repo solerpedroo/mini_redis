@@ -407,3 +407,24 @@ mr_status mr_value_list_range(const mr_value *value, int64_t start, int64_t stop
     *count = n;
     return MR_OK;
 }
+
+mr_status mr_value_list_foreach(const mr_value *value,
+                                mr_status (*visit)(const void *data, size_t len, void *ctx),
+                                void *ctx)
+{
+    const mr_list_node *cur;
+
+    if (visit == NULL) {
+        return MR_ERR_INVALID;
+    }
+    if (value == NULL || value->type != MR_VALUE_LIST || value->as.list == NULL) {
+        return MR_ERR_TYPE;
+    }
+    for (cur = value->as.list->head; cur != NULL; cur = cur->next) {
+        mr_status status = visit(cur->data, cur->length, ctx);
+        if (status != MR_OK) {
+            return status;
+        }
+    }
+    return MR_OK;
+}
