@@ -50,6 +50,22 @@ class Client:
             msg = self.buf[: crlf + 2]
             self.buf = self.buf[crlf + 2 :]
             return msg
+        if kind == b"*":
+            try:
+                count = int(rest.decode("ascii"))
+            except ValueError:
+                fail("tamanho de array invalido: %r" % rest)
+            if count < 0:
+                fail("array negativo")
+            end = crlf + 2
+            for _ in range(count):
+                nxt = self._bulk_end(end)
+                if nxt is None:
+                    return None
+                end = nxt
+            msg = self.buf[:end]
+            self.buf = self.buf[end:]
+            return msg
         if kind != b"$":
             fail("tipo de resposta inesperado: %r" % header)
         try:
@@ -70,6 +86,21 @@ class Client:
         msg = self.buf[:total]
         self.buf = self.buf[total:]
         return msg
+
+    def _bulk_end(self, start):
+        crlf = self.buf.find(b"\r\n", start)
+        if crlf < 0:
+            return None
+        header = self.buf[start:crlf]
+        if not header.startswith(b"$"):
+            fail("array sem bulk: %r" % header)
+        bulk_len = int(header[1:].decode("ascii"))
+        if bulk_len < 0:
+            return crlf + 2
+        total = crlf + 2 + bulk_len + 2
+        if len(self.buf) < total:
+            return None
+        return total
 
 
 def wait_until_listening(proc, port):
@@ -177,6 +208,13 @@ def main():
         dropped.close()
         again = Client(port)
         expect(again.request("PING"), b"+PONG\r\n", "ping depois de desconectar")
+        expect(again.request("INCR visitas"), b":1\r\n", "incr")
+        expect(again.request("INCR visitas"), b":2\r\n", "incr de novo")
+        expect(again.request("DECR visitas"), b":1\r\n", "decr")
+        expect(again.request("LPUSH fila a"), b":1\r\n", "lpush")
+        expect(again.request("RPUSH fila b"), b":2\r\n", "rpush")
+        expect(again.request("LRANGE fila 0 -1"), b"*2\r\n$1\r\na\r\n$1\r\nb\r\n", "lrange")
+        expect(again.request("LPOP fila"), b"$1\r\na\r\n", "lpop")
         again.close()
 
         huge = Client(port)
