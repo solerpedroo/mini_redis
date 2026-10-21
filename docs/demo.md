@@ -74,7 +74,7 @@ GET visitas
 INFO
 ```
 
-`STATS` devolve o mesmo texto. Mostrar `keys`, `used_bytes` e `estimate_bytes`: o segundo soma entradas e buckets e não é o RSS. `hits` sobe no `GET` de string viva. `misses` sobe quando a chave não está. A política padrão é `noeviction`. Com `--max-memory` e `--eviction allkeys-lru`, a chave menos usada sai para caber a escrita; uma chave que sozinha passa do teto é recusada e o valor antigo fica.
+`STATS` devolve o mesmo texto. Mostrar `keys`, `used_bytes` e `estimate_bytes`: o segundo soma entradas e buckets e não é o RSS. `hits` sobe no `GET` de string viva. `misses` sobe quando a chave não está. `DBSIZE` confirma o número de chaves vivas e `KEYS *` lista os nomes. `FLUSHALL` apaga a memória e não mexe no arquivo do `SAVE`. A política padrão é `noeviction`. Com `--max-memory` e `--eviction allkeys-lru`, a chave menos usada sai para caber a escrita; uma chave que sozinha passa do teto é recusada e o valor antigo fica.
 
 ## 7. Snapshot (1 min)
 
