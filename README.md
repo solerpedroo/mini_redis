@@ -2,7 +2,7 @@
 
 Servidor de dados em memória, em C17, inspirado no Redis. O núcleo usa estruturas próprias: a primeira delas é uma tabela hash com encadeamento separado. Não há compatibilidade com o protocolo RESP nem com o `redis-server`.
 
-Este repositório está na **fase 5**. O servidor TCP escuta em `127.0.0.1:6379` com um pool fixo de workers, TTL e LRU. O snapshot vem depois, como descreve `IMPLEMENTATION_PLAN.md`.
+Este repositório está na **fase 6**. O servidor TCP escuta em `127.0.0.1:6379` com workers, TTL, LRU, inteiros e listas. O snapshot vem depois, como descreve `IMPLEMENTATION_PLAN.md`.
 
 ## O que esta fase entrega
 
@@ -15,6 +15,9 @@ Este repositório está na **fase 5**. O servidor TCP escuta em `127.0.0.1:6379`
 - Pool fixo (`--workers`, padrão 4) e fila limitada (`--max-clients`, padrão 128). O mutex do datastore cobre SET/GET/DEL/EXISTS, TTL e LRU. `recv` e `send` ficam fora dele.
 - `EXPIRE`, `TTL` e `PERSIST`. Chave expirada some na leitura e numa varredura curta a cada comando. O prazo usa `CLOCK_MONOTONIC`.
 - Teto `--max-memory` (soma de chaves e valores; `0` desliga). `noeviction` recusa a escrita. `allkeys-lru` remove a chave menos usada. `GET` e `EXISTS` de chave viva atualizam a LRU. A estimativa de `mr_store_get_stats` soma também as entradas e os buckets; isso não entra no teto.
+
+- `INCR` e `DECR` em inteiro de 64 bits. Não convertem string nem lista. Estouro deixa o valor como estava.
+- Lista com `LPUSH`, `RPUSH`, `LPOP`, `RPOP` e `LRANGE`. A cabeça é o índice 0. Índice negativo conta da cauda. Lista vazia continua sendo uma chave.
 
 Ainda não há snapshot. Um cliente ocioso segura um worker por até 30 segundos. Dois CLIs podem falar com o servidor ao mesmo tempo.
 
