@@ -23,10 +23,13 @@
  *   - mr_ht_remove devolve a entrada ao chamador (ou NULL se não achou).
  *   - mr_ht_destroy libera todas as entradas que ainda estão na tabela.
  *
- * A tabela ainda não é thread-safe. O mutex único entra na fase de
- * concorrência, em volta do datastore, não aqui dentro.
+ * A tabela ainda não é thread-safe. O mutex único fica no datastore.
  *
- * A entrada carrega o valor. TTL e a lista LRU entram nas fases 5 e 6.
+ * Cada entrada tem prazo (expires_at_ms, -1 sem TTL) e elos de LRU.
+ * A lista é duplamente encadeada: lru_head é a menos recente, lru_tail a
+ * mais recente. Inserir coloca no fim; remover tira da lista em O(1).
+ * O rehash só troca bucket_next e não mexe nessa ordem.
+ * Quem decide expiração e eviction é o datastore.
  * mr_entry_free libera a chave e o valor.
  */
 
@@ -45,13 +48,18 @@ typedef struct mr_entry {
     char *key;
     size_t key_length;
     mr_value value;
+    int64_t expires_at_ms; /* -1 sem prazo; milissegundos do relógio monotônico */
     struct mr_entry *bucket_next;
+    struct mr_entry *lru_prev;
+    struct mr_entry *lru_next;
 } mr_entry;
 
 typedef struct mr_hash_table {
     mr_entry **buckets; /* cada posição é a cabeça de uma lista de colisões */
     size_t bucket_count;
     size_t count;       /* chaves armazenadas, não o número de buckets */
+    mr_entry *lru_head; /* menos recentemente usada */
+    mr_entry *lru_tail; /* mais recentemente usada */
 } mr_hash_table;
 
 /* Número de buckets usado quando mr_ht_init recebe 0. */
@@ -85,6 +93,9 @@ mr_entry *mr_ht_find(mr_hash_table *ht, const char *key, size_t key_len);
 mr_status mr_ht_insert(mr_hash_table *ht, mr_entry *owned_entry);
 
 mr_entry *mr_ht_remove(mr_hash_table *ht, const char *key, size_t key_len);
+
+/* Move a entrada para o fim da LRU (acesso bem-sucedido). O(1). */
+void mr_ht_lru_touch(mr_hash_table *ht, mr_entry *entry);
 
 size_t mr_ht_count(const mr_hash_table *ht);
 size_t mr_ht_bucket_count(const mr_hash_table *ht);
