@@ -500,9 +500,9 @@ mini-redis/
 
 ### Fase 6 — Tipos de dados
 
-- [ ] `INTEGER` com `INCR/DECR`, tratamento de overflow e tipo incorreto.
-- [ ] `LIST` com `LPUSH/RPUSH/LPOP/RPOP/LRANGE`.
-- [ ] Destruição/clonagem profundas, comportamento com TTL, LRU e overwrite.
+- [x] `INTEGER` com `INCR/DECR`, tratamento de overflow e tipo incorreto.
+- [x] `LIST` com `LPUSH/RPUSH/LPOP/RPOP/LRANGE`.
+- [x] Destruição/clonagem profundas, comportamento com TTL, LRU e overwrite.
 
 **Aceite:** testes de listas vazias, índices negativos, operações entre tipos e liberações sem leaks.
 
