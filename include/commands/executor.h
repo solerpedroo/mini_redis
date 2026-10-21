@@ -4,7 +4,7 @@
 /*
  * Executa um comando já separado pelo parser.
  * Comandos: PING, SET, GET, DEL, EXISTS, EXPIRE, TTL, PERSIST,
- * INCR, DECR, LPUSH, RPUSH, LPOP, RPOP, LRANGE.
+ * INCR, DECR, LPUSH, RPUSH, LPOP, RPOP, LRANGE, SAVE.
  * O nome é comparado sem diferenciar maiúsculas. Chave e valor diferenciam.
  *
  * Erro de uso (comando desconhecido, aridade, chave inválida) vira uma
