@@ -92,6 +92,31 @@ mr_status mr_store_exists(mr_datastore *db, const char *key, size_t key_len,
                           bool *exists);
 
 /*
+ * Soma delta num inteiro. Chave ausente nasce como inteiro 0 e recebe delta.
+ * String e lista devolvem MR_ERR_TYPE e não mudam. Estouro de int64 devolve
+ * MR_ERR_LIMIT e deixa o valor como estava. O TTL não é apagado.
+ */
+mr_status mr_store_add(mr_datastore *db, const char *key, size_t key_len,
+                       int64_t delta, int64_t *result);
+
+/* to_left insere na cabeça. new_len é o tamanho da lista depois da inserção. */
+mr_status mr_store_list_push(mr_datastore *db, const char *key, size_t key_len,
+                             bool to_left, const void *elem, size_t elem_len,
+                             size_t *new_len);
+
+/* had=false se a chave não existe ou a lista está vazia. out é cópia do chamador. */
+mr_status mr_store_list_pop(mr_datastore *db, const char *key, size_t key_len,
+                            bool from_left, mr_bytes *out, bool *had);
+
+/*
+ * Chave ausente devolve count 0. Índice negativo conta da cauda.
+ * *items é um vetor de cópias; o chamador libera cada uma e o vetor.
+ */
+mr_status mr_store_list_range(mr_datastore *db, const char *key, size_t key_len,
+                              int64_t start, int64_t stop, mr_bytes **items,
+                              size_t *count);
+
+/*
  * ttl_seconds <= 0 apaga a chave na hora e devolve applied=true se ela
  * existia. Segundos positivos gravam o prazo. Chave ausente: applied=false.
  */
