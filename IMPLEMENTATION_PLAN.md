@@ -517,11 +517,11 @@ mini-redis/
 
 ### Fase 8 — Benchmark, observabilidade e apresentação
 
-- [ ] `INFO` e `STATS`, métricas e contadores coerentes.
-- [ ] Benchmark em C com mix configurável GET/SET, clientes simultâneos e warmup.
-- [ ] Capturar throughput, p50/p95/p99 em diferentes tamanhos de dataset.
-- [ ] Documentar máquina, build, configurações, limitação do benchmark e metodologia.
-- [ ] Criar roteiro `docs/demo.md` com fluxo completo de 5–10 minutos.
+- [x] `INFO` e `STATS`, métricas e contadores coerentes.
+- [x] Benchmark em C com mix configurável GET/SET, clientes simultâneos e warmup.
+- [x] Capturar throughput, p50/p95/p99 em diferentes tamanhos de dataset.
+- [x] Documentar máquina, build, configurações, limitação do benchmark e metodologia.
+- [x] Criar roteiro `docs/demo.md` com fluxo completo de 5–10 minutos.
 
 **Aceite:** benchmark gera resultados reproduzíveis e relatório claro; demo demonstra requisitos acadêmicos e ao menos três diferenciais.
 
