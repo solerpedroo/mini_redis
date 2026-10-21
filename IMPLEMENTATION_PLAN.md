@@ -491,10 +491,10 @@ mini-redis/
 
 ### Fase 5 — TTL e cache LRU
 
-- [ ] `EXPIRE`, `TTL`, `PERSIST`, lazy expiration e limpeza ativa incremental (opcional).
-- [ ] Lista duplamente encadeada LRU com O(1) para atualizar acesso/remoção.
-- [ ] Políticas `noeviction` e `allkeys-lru`.
-- [ ] Medição estimada de memória, limite, eviction e métricas.
+- [x] `EXPIRE`, `TTL`, `PERSIST`, lazy expiration e limpeza ativa incremental (opcional).
+- [x] Lista duplamente encadeada LRU com O(1) para atualizar acesso/remoção.
+- [x] Políticas `noeviction` e `allkeys-lru`.
+- [x] Medição estimada de memória, limite, eviction e métricas.
 
 **Aceite:** valores expiram corretamente; LRU remove o item menos recentemente usado; erro de memória deixa datastore consistente.
 
