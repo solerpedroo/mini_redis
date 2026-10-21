@@ -250,6 +250,9 @@ mr_status mr_store_init(mr_datastore *db, size_t max_memory_bytes)
     db->scan_bucket = 0;
     db->expired_keys = 0;
     db->evicted_keys = 0;
+    db->commands = 0;
+    db->hits = 0;
+    db->misses = 0;
     return MR_OK;
 }
 
@@ -268,6 +271,9 @@ void mr_store_destroy(mr_datastore *db)
     db->max_memory_bytes = 0;
     db->expired_keys = 0;
     db->evicted_keys = 0;
+    db->commands = 0;
+    db->hits = 0;
+    db->misses = 0;
 }
 
 mr_status mr_store_set_policy(mr_datastore *db, mr_evict_policy policy)
@@ -409,11 +415,13 @@ static mr_status get_locked(mr_datastore *db, const char *key, size_t key_len, m
     collect_expired(db);
     entry = find_live(db, key, key_len);
     if (entry == NULL) {
+        db->misses++;
         return MR_ERR_NOT_FOUND;
     }
     if (entry->value.type != MR_VALUE_STRING) {
         return MR_ERR_TYPE;
     }
+    db->hits++;
     mr_ht_lru_touch(&db->table, entry);
     return mr_bytes_copy(out, entry->value.as.string.data, entry->value.as.string.length);
 }
@@ -1070,7 +1078,26 @@ mr_status mr_store_get_stats(mr_datastore *db, mr_store_stats *out)
     out->estimate_bytes = db->used_bytes + entries + buckets + table_value_overhead(&db->table);
     out->expired_keys = db->expired_keys;
     out->evicted_keys = db->evicted_keys;
+    out->commands = db->commands;
+    out->hits = db->hits;
+    out->misses = db->misses;
     out->policy = db->policy;
+    db_unlock(db);
+    return MR_OK;
+}
+
+mr_status mr_store_count_command(mr_datastore *db)
+{
+    mr_status status;
+
+    if (!store_ready(db)) {
+        return MR_ERR_INVALID;
+    }
+    status = db_lock(db);
+    if (status != MR_OK) {
+        return status;
+    }
+    db->commands++;
     db_unlock(db);
     return MR_OK;
 }
