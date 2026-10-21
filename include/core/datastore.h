@@ -48,6 +48,8 @@
 
 #define MR_STORE_KEY_MAX 256u
 #define MR_STORE_VALUE_MAX (1u << 20)
+/* KEYS * recusa acima disto e não devolve lista parcial. */
+#define MR_STORE_KEYS_MAX 10000u
 
 typedef enum mr_evict_policy {
     MR_EVICT_NOEVICTION = 0,
@@ -141,6 +143,19 @@ mr_status mr_store_persist(mr_datastore *db, const char *key, size_t key_len,
                            bool *cleared);
 
 mr_status mr_store_get_stats(mr_datastore *db, mr_store_stats *out);
+
+/* Apaga as expiradas que ainda estavam na tabela e devolve só as vivas. */
+mr_status mr_store_dbsize(mr_datastore *db, size_t *count);
+
+/*
+ * Copia as chaves vivas. A ordem é a dos buckets, não alfabética.
+ * *keys pertence ao chamador: liberar cada mr_bytes e depois o vetor com mr_free.
+ * Mais de MR_STORE_KEYS_MAX devolve MR_ERR_LIMIT e keys NULL.
+ */
+mr_status mr_store_keys(mr_datastore *db, mr_bytes **keys, size_t *count);
+
+/* Apaga todas as chaves. Contadores de comando, hit e eviction ficam. */
+mr_status mr_store_flush(mr_datastore *db);
 
 /* Soma um comando. O executor chama depois de montar a resposta. */
 mr_status mr_store_count_command(mr_datastore *db);
