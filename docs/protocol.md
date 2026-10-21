@@ -46,7 +46,11 @@ $-1\r\n
 | `EXPIRE chave segundos` | `:1` se a chave existia. `segundos <= 0` apaga na hora. Ausente: `:0` |
 | `TTL chave` | `:-2` ausente ou expirada, `:-1` sem prazo, ou segundos restantes arredondados para baixo. Entre 1 e 999 ms ainda vivos a resposta é `:0` |
 | `PERSIST chave` | `:1` se havia prazo e ele foi removido. Caso contrário `:0` |
+| `INCR chave` / `DECR chave` | o inteiro novo. Chave ausente nasce em 0 e recebe +1 ou -1. String ou lista: `-ERR wrong type`. Estouro de int64: `-ERR limit exceeded`, o valor não muda |
+| `LPUSH` / `RPUSH chave valor` | tamanho da lista. Um elemento por comando. Cabeça é a esquerda |
+| `LPOP` / `RPOP chave` | o elemento, ou `$-1` se a lista está vazia ou a chave não existe. A lista vazia continua existindo |
+| `LRANGE chave início fim` | array `*N`. Índice negativo conta da cauda (`-1` é o último). Intervalo vazio é `*0`. No máximo 1024 elementos |
 
-`SET` apaga o TTL anterior. O prazo em execução usa relógio monotônico, não o relógio de parede. Chave expirada responde como se não existisse.
+`GET` em inteiro ou lista devolve `-ERR wrong type`. `SET` troca o tipo, apaga o TTL e destrói o valor anterior. `INCR` e os comandos de lista não apagam o TTL. O prazo em execução usa relógio monotônico, não o relógio de parede. Chave expirada responde como se não existisse.
 
-`INCR`, listas e `SAVE` ficam para as fases seguintes. Vários clientes podem estar conectados ao mesmo tempo. O pool é fixo (`--workers`, padrão 4) e a fila de conexões também (`--max-clients`, padrão 128). Um cliente ocioso segura um worker, não o processo inteiro. `--max-memory` limita a soma dos tamanhos de chaves e valores (`0` desliga). `--eviction` aceita `noeviction` (padrão) ou `allkeys-lru`.
+`SAVE` fica para a fase seguinte. Vários clientes podem estar conectados ao mesmo tempo. O pool é fixo (`--workers`, padrão 4) e a fila de conexões também (`--max-clients`, padrão 128). Um cliente ocioso segura um worker, não o processo inteiro. `--max-memory` limita a soma dos tamanhos de chaves e valores (`0` desliga). `--eviction` aceita `noeviction` (padrão) ou `allkeys-lru`.
