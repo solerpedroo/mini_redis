@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "common/log.h"
+#include "config/config.h"
 #include "core/datastore.h"
 #include "network/server.h"
 #include "persistence/snapshot.h"
@@ -40,12 +41,14 @@ static void usage(void)
             "uso: mini-redis-server [--bind 127.0.0.1] [--port 6379]\n"
             "                       [--workers 4] [--max-clients 128]\n"
             "                       [--max-memory BYTES] [--eviction noeviction]\n"
-            "                       [--snapshot ARQUIVO] [--max-line BYTES] [--public]\n"
+            "                       [--snapshot ARQUIVO] [--max-line BYTES]\n"
+            "                       [--config ARQUIVO] [--public]\n"
             "\n"
             "Escuta em 127.0.0.1 por padrao. --public permite 0.0.0.0.\n"
             "--max-memory 0 desliga o teto. --eviction aceita noeviction\n"
             "ou allkeys-lru. --snapshot carrega o arquivo se ele existir.\n"
             "Esse caminho tambem vale para o SAVE sem argumento.\n"
+            "--config le chave=valor e a linha de comando cobre o arquivo.\n"
             "SIGINT ou SIGTERM encerra.\n");
 }
 
@@ -80,24 +83,60 @@ static int parse_size(const char *text, size_t *out)
 int main(int argc, char **argv)
 {
     mr_server_config cfg;
+    mr_file_config filecfg;
     mr_datastore db = {0};
     mr_server server = {0};
-    const char *bind_address = "127.0.0.1";
-    uint16_t port = 6379;
-    size_t max_line = 0;
-    size_t workers = 4;
-    size_t max_clients = 128;
-    size_t max_memory = 0;
-    mr_evict_policy policy = MR_EVICT_NOEVICTION;
-    const char *snapshot_path = NULL;
+    const char *config_path = NULL;
+    const char *bind_address;
+    uint16_t port;
+    size_t max_line;
+    size_t workers;
+    size_t max_clients;
+    size_t max_memory;
+    mr_evict_policy policy;
+    const char *snapshot_path;
+    int load_snapshot;
     int allow_public = 0;
     int i;
     mr_status status;
 
+    mr_config_set_defaults(&filecfg);
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0) {
             usage();
             return 0;
+        }
+        if (strcmp(argv[i], "--config") == 0) {
+            if (i + 1 >= argc) {
+                usage();
+                return 1;
+            }
+            config_path = argv[++i];
+        }
+    }
+    if (config_path != NULL) {
+        status = mr_config_load(&filecfg, config_path);
+        if (status != MR_OK) {
+            return 1;
+        }
+    }
+    bind_address = filecfg.bind_address;
+    port = filecfg.port;
+    max_line = filecfg.max_line_bytes;
+    workers = filecfg.worker_threads;
+    max_clients = filecfg.max_clients;
+    max_memory = filecfg.max_memory_bytes;
+    policy = filecfg.eviction;
+    snapshot_path = filecfg.has_snapshot_path ? filecfg.snapshot_path : NULL;
+    load_snapshot = filecfg.load_snapshot;
+
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--help") == 0) {
+            continue;
+        }
+        if (strcmp(argv[i], "--config") == 0) {
+            i++;
+            continue;
         }
         if (strcmp(argv[i], "--public") == 0) {
             allow_public = 1;
@@ -140,6 +179,7 @@ int main(int argc, char **argv)
                 }
             } else if (strcmp(argv[i], "--snapshot") == 0) {
                 snapshot_path = argv[++i];
+                load_snapshot = 1;
             } else if (strcmp(argv[++i], "noeviction") == 0) {
                 policy = MR_EVICT_NOEVICTION;
             } else if (strcmp(argv[i], "allkeys-lru") == 0) {
@@ -180,19 +220,26 @@ int main(int argc, char **argv)
         return 1;
     }
     if (snapshot_path != NULL) {
+        status = mr_config_ensure_snapshot_dir(snapshot_path);
+        if (status != MR_OK) {
+            mr_store_destroy(&db);
+            return 1;
+        }
         status = mr_snapshot_set_default_path(snapshot_path);
         if (status != MR_OK) {
             mr_store_destroy(&db);
             mr_log(MR_LOG_ERROR, "snapshot: caminho invalido");
             return 1;
         }
-        status = mr_snapshot_load(&db, snapshot_path);
-        if (status == MR_ERR_NOT_FOUND) {
-            mr_log(MR_LOG_INFO, "snapshot ausente, banco vazio");
-        } else if (status != MR_OK) {
-            mr_store_destroy(&db);
-            mr_log(MR_LOG_ERROR, "snapshot: %s", mr_status_string(status));
-            return 1;
+        if (load_snapshot) {
+            status = mr_snapshot_load(&db, snapshot_path);
+            if (status == MR_ERR_NOT_FOUND) {
+                mr_log(MR_LOG_INFO, "snapshot ausente, banco vazio");
+            } else if (status != MR_OK) {
+                mr_store_destroy(&db);
+                mr_log(MR_LOG_ERROR, "snapshot: %s", mr_status_string(status));
+                return 1;
+            }
         }
     }
     status = mr_server_init(&server, &cfg, &db);
