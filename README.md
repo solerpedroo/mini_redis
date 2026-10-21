@@ -2,7 +2,7 @@
 
 Servidor de dados em memória, em C17, inspirado no Redis. O núcleo usa estruturas próprias: a primeira delas é uma tabela hash com encadeamento separado. Não há compatibilidade com o protocolo RESP nem com o `redis-server`.
 
-Este repositório está na **fase 4**. O servidor TCP escuta em `127.0.0.1:6379` com um pool fixo de workers, e o `mini-redis-cli` fala o protocolo da fase 2. Cache e snapshot vêm depois, como descreve `IMPLEMENTATION_PLAN.md`.
+Este repositório está na **fase 5**. O servidor TCP escuta em `127.0.0.1:6379` com um pool fixo de workers, TTL e LRU. O snapshot vem depois, como descreve `IMPLEMENTATION_PLAN.md`.
 
 ## O que esta fase entrega
 
@@ -12,9 +12,11 @@ Este repositório está na **fase 4**. O servidor TCP escuta em `127.0.0.1:6379`
 - Parser de linha com aspas e escapes `\\ \" \n \r \t`.
 - Respostas no framing descrito em `docs/protocol.md`.
 - Servidor e CLI separados. Várias linhas no mesmo `recv`, linha cortada em vários `send` e escrita parcial são tratadas. SIGINT/SIGTERM só armam uma flag; `mr_server_run` junta os workers antes de voltar.
-- Pool fixo (`--workers`, padrão 4) e fila limitada (`--max-clients`, padrão 128). O mutex do datastore cobre só SET/GET/DEL/EXISTS. `recv` e `send` ficam fora dele.
+- Pool fixo (`--workers`, padrão 4) e fila limitada (`--max-clients`, padrão 128). O mutex do datastore cobre SET/GET/DEL/EXISTS, TTL e LRU. `recv` e `send` ficam fora dele.
+- `EXPIRE`, `TTL` e `PERSIST`. Chave expirada some na leitura e numa varredura curta a cada comando. O prazo usa `CLOCK_MONOTONIC`.
+- Teto `--max-memory` (soma de chaves e valores; `0` desliga). `noeviction` recusa a escrita. `allkeys-lru` remove a chave menos usada. `GET` e `EXISTS` de chave viva atualizam a LRU. A estimativa de `mr_store_get_stats` soma também as entradas e os buckets; isso não entra no teto.
 
-Ainda não há TTL nem LRU. Um cliente ocioso segura um worker por até 30 segundos. Dois CLIs podem falar com o servidor ao mesmo tempo.
+Ainda não há snapshot. Um cliente ocioso segura um worker por até 30 segundos. Dois CLIs podem falar com o servidor ao mesmo tempo.
 
 ## Build no Fedora
 
@@ -43,7 +45,7 @@ ctest --test-dir build-tsan --output-on-failure
 ## Executar
 
 ```bash
-./build/mini-redis-server --bind 127.0.0.1 --port 6379 --workers 4 --max-clients 128
+./build/mini-redis-server --bind 127.0.0.1 --port 6379 --workers 4 --max-clients 128 --max-memory 0 --eviction noeviction
 ./build/mini-redis-cli --host 127.0.0.1 --port 6379
 ```
 
