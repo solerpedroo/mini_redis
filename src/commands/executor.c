@@ -350,6 +350,9 @@ void mr_response_destroy(mr_response *response)
 
 static mr_status cmd_save(mr_datastore *db, const mr_command *cmd, mr_response *out);
 static mr_status cmd_info(mr_datastore *db, const mr_command *cmd, mr_response *out);
+static mr_status cmd_dbsize(mr_datastore *db, const mr_command *cmd, mr_response *out);
+static mr_status cmd_keys(mr_datastore *db, const mr_command *cmd, mr_response *out);
+static mr_status cmd_flushall(mr_datastore *db, const mr_command *cmd, mr_response *out);
 
 static mr_status finish_command(mr_datastore *db, mr_status status)
 {
@@ -405,6 +408,12 @@ mr_status mr_execute_command(mr_datastore *db, const mr_command *cmd, mr_respons
         status = cmd_save(db, cmd, out);
     } else if (name_is(cmd, "info") || name_is(cmd, "stats")) {
         status = cmd_info(db, cmd, out);
+    } else if (name_is(cmd, "dbsize")) {
+        status = cmd_dbsize(db, cmd, out);
+    } else if (name_is(cmd, "keys")) {
+        status = cmd_keys(db, cmd, out);
+    } else if (name_is(cmd, "flushall")) {
+        status = cmd_flushall(db, cmd, out);
     } else {
         status = reply_error(out, "unknown command");
     }
@@ -480,6 +489,60 @@ static mr_status cmd_info(mr_datastore *db, const mr_command *cmd, mr_response *
         return reply_error(out, "limit exceeded");
     }
     return reply_bulk(out, text, (size_t)wrote);
+}
+
+static mr_status cmd_dbsize(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    size_t count = 0;
+    mr_status status;
+
+    if (cmd->argc != 1) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    status = mr_store_dbsize(db, &count);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    if (count > (size_t)INT64_MAX) {
+        return reply_error(out, "limit exceeded");
+    }
+    return reply_integer(out, (int64_t)count);
+}
+
+static mr_status cmd_keys(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    mr_bytes *items = NULL;
+    size_t count = 0;
+    mr_status status;
+
+    if (cmd->argc != 2) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    if (cmd->arg_len[1] != 1 || cmd->args[1][0] != '*') {
+        return reply_error(out, "pattern must be *");
+    }
+    status = mr_store_keys(db, &items, &count);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    out->kind = MR_RESP_ARRAY;
+    out->items = items;
+    out->item_count = count;
+    return MR_OK;
+}
+
+static mr_status cmd_flushall(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    mr_status status;
+
+    if (cmd->argc != 1) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    status = mr_store_flush(db);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    return reply_status(out, "OK");
 }
 
 static mr_status enc_reserve(unsigned char **buf, size_t *len, size_t *cap, size_t extra)
