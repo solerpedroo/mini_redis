@@ -80,7 +80,8 @@ static int parse_number(const unsigned char *text, size_t len, long long *out)
  * consumido em *used. 0 significa "precisa de mais bytes". -1 é protocolo
  * inválido. Não assume que um recv traz a resposta toda.
  */
-static int take_response(const unsigned char *buf, size_t len, size_t *used)
+/* 1 = uma bulk completa, 0 = faltam bytes, -1 = framing inválido. */
+static int take_bulk(const unsigned char *buf, size_t len, size_t *used)
 {
     size_t crlf = 0;
     long long bulk_len;
@@ -88,26 +89,16 @@ static int take_response(const unsigned char *buf, size_t len, size_t *used)
     size_t total;
 
     *used = 0;
-    if (len == 0) {
-        return 0;
-    }
     if (!find_crlf(buf, len, 512, &crlf)) {
         return len >= 512 ? -1 : 0;
-    }
-
-    header = crlf + 2;
-    if (buf[0] == '+' || buf[0] == '-' || buf[0] == ':') {
-        fwrite(buf + 1, 1, crlf - 1, stdout);
-        fputc('\n', stdout);
-        *used = header;
-        return 1;
     }
     if (buf[0] != '$') {
         return -1;
     }
-    if (!parse_number(buf + 1, crlf - 1, &bulk_len)) {
+    if (crlf < 1 || !parse_number(buf + 1, crlf - 1, &bulk_len)) {
         return -1;
     }
+    header = crlf + 2;
     if (bulk_len < 0) {
         if (bulk_len != -1) {
             return -1;
@@ -131,6 +122,59 @@ static int take_response(const unsigned char *buf, size_t len, size_t *used)
     }
     fputc('\n', stdout);
     *used = total;
+    return 1;
+}
+
+static int take_response(const unsigned char *buf, size_t len, size_t *used)
+{
+    size_t crlf = 0;
+    long long count;
+    size_t header;
+    size_t offset;
+    long long i;
+
+    *used = 0;
+    if (len == 0) {
+        return 0;
+    }
+    if (!find_crlf(buf, len, 512, &crlf)) {
+        return len >= 512 ? -1 : 0;
+    }
+
+    header = crlf + 2;
+    if (buf[0] == '+' || buf[0] == '-' || buf[0] == ':') {
+        fwrite(buf + 1, 1, crlf - 1, stdout);
+        fputc('\n', stdout);
+        *used = header;
+        return 1;
+    }
+    if (buf[0] == '$') {
+        return take_bulk(buf, len, used);
+    }
+    if (buf[0] != '*') {
+        return -1;
+    }
+    if (crlf < 1 || !parse_number(buf + 1, crlf - 1, &count) || count < 0) {
+        return -1;
+    }
+    offset = header;
+    for (i = 0; i < count; i++) {
+        size_t one = 0;
+        int ready;
+
+        if (offset > len) {
+            return -1;
+        }
+        ready = take_bulk(buf + offset, len - offset, &one);
+        if (ready <= 0) {
+            return ready;
+        }
+        offset += one;
+    }
+    if (count == 0) {
+        fputs("(empty list)\n", stdout);
+    }
+    *used = offset;
     return 1;
 }
 
