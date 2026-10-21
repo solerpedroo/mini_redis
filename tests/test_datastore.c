@@ -37,7 +37,12 @@ static void test_value(void)
     memset(&original, 0, sizeof original);
     memset(&again, 0, sizeof again);
     again.type = MR_VALUE_INTEGER;
-    EXPECT(mr_value_clone(&original, &again) == MR_ERR_TYPE);
+    again.as.integer = 7;
+    EXPECT(mr_value_clone(&original, &again) == MR_OK);
+    EXPECT(original.type == MR_VALUE_INTEGER);
+    EXPECT(original.as.integer == 7);
+    mr_value_destroy(&original);
+    mr_value_destroy(&again);
 
     memset(&original, 0, sizeof original);
     EXPECT(mr_value_init_string(&original, "", 0) == MR_OK);
