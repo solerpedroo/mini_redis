@@ -63,6 +63,7 @@ add_executable(mini-redis-tests
     tests/test_cache.c
     tests/test_types.c
     tests/test_snapshot.c
+    tests/test_stats.c
 )
 target_link_libraries(mini-redis-tests PRIVATE mini_redis_core)
 
@@ -72,6 +73,9 @@ target_link_libraries(mini-redis-server PRIVATE mini_redis_core)
 add_executable(mini-redis-cli client/main.c)
 target_link_libraries(mini-redis-cli PRIVATE mini_redis_core)
 
+add_executable(mini-redis-benchmark benchmark/main.c)
+target_link_libraries(mini-redis-benchmark PRIVATE mini_redis_core)
+
 add_test(NAME foundation COMMAND mini-redis-tests foundation)
 add_test(NAME hashtable COMMAND mini-redis-tests hashtable)
 add_test(NAME datastore COMMAND mini-redis-tests datastore)
@@ -80,6 +84,7 @@ add_test(NAME concurrency COMMAND mini-redis-tests concurrency)
 add_test(NAME cache COMMAND mini-redis-tests cache)
 add_test(NAME types COMMAND mini-redis-tests types)
 add_test(NAME snapshot COMMAND mini-redis-tests snapshot)
+add_test(NAME stats COMMAND mini-redis-tests stats)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
@@ -102,7 +107,14 @@ if(Python3_Interpreter_FOUND)
                 ${CMAKE_SOURCE_DIR}/tests/integration_snapshot.py
                 $<TARGET_FILE:mini-redis-server>
     )
-    set_tests_properties(integration_tcp integration_concurrency integration_snapshot PROPERTIES RUN_SERIAL TRUE)
+    add_test(
+        NAME integration_benchmark
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/tests/integration_benchmark.py
+                $<TARGET_FILE:mini-redis-server>
+                $<TARGET_FILE:mini-redis-benchmark>
+    )
+    set_tests_properties(integration_tcp integration_concurrency integration_snapshot integration_benchmark PROPERTIES RUN_SERIAL TRUE)
 else()
     message(STATUS "Python3 nao encontrado; testes de integracao desativados")
 endif()
