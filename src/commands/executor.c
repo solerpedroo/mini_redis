@@ -244,12 +244,102 @@ static mr_status cmd_exists(mr_datastore *db, const mr_command *cmd, mr_response
     return reply_integer(out, present ? 1 : 0);
 }
 
+static mr_status cmd_incr(mr_datastore *db, const mr_command *cmd, mr_response *out, int64_t delta)
+{
+    int64_t value = 0;
+    mr_status status;
+
+    if (cmd->argc != 2) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    status = mr_store_add(db, cmd->args[1], cmd->arg_len[1], delta, &value);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    return reply_integer(out, value);
+}
+
+static mr_status cmd_lpush(mr_datastore *db, const mr_command *cmd, mr_response *out, bool to_left)
+{
+    size_t length = 0;
+    mr_status status;
+
+    if (cmd->argc != 3) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    status = mr_store_list_push(db, cmd->args[1], cmd->arg_len[1], to_left,
+                                cmd->args[2], cmd->arg_len[2], &length);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    return reply_integer(out, (int64_t)length);
+}
+
+static mr_status cmd_lpop(mr_datastore *db, const mr_command *cmd, mr_response *out, bool from_left)
+{
+    mr_bytes value = {0};
+    bool had = false;
+    mr_status status;
+
+    if (cmd->argc != 2) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    status = mr_store_list_pop(db, cmd->args[1], cmd->arg_len[1], from_left, &value, &had);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    if (!had) {
+        out->kind = MR_RESP_NIL;
+        return MR_OK;
+    }
+    status = reply_bulk(out, value.data, value.length);
+    mr_bytes_free(&value);
+    return status;
+}
+
+static void free_items(mr_bytes *items, size_t count)
+{
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        mr_bytes_free(&items[i]);
+    }
+    mr_free(items);
+}
+
+static mr_status cmd_lrange(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    int64_t start = 0;
+    int64_t stop = 0;
+    mr_bytes *items = NULL;
+    size_t count = 0;
+    mr_status status;
+
+    if (cmd->argc != 4) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    if (parse_i64(cmd->args[2], cmd->arg_len[2], &start) != MR_OK ||
+        parse_i64(cmd->args[3], cmd->arg_len[3], &stop) != MR_OK) {
+        return reply_error(out, "invalid integer");
+    }
+    status = mr_store_list_range(db, cmd->args[1], cmd->arg_len[1], start, stop, &items, &count);
+    if (status != MR_OK) {
+        free_items(items, count);
+        return reply_from_store(out, status);
+    }
+    out->kind = MR_RESP_ARRAY;
+    out->items = items;
+    out->item_count = count;
+    return MR_OK;
+}
+
 void mr_response_destroy(mr_response *response)
 {
     if (response == NULL) {
         return;
     }
     mr_free(response->text);
+    free_items(response->items, response->item_count);
     memset(response, 0, sizeof(*response));
 }
 
@@ -283,6 +373,27 @@ mr_status mr_execute_command(mr_datastore *db, const mr_command *cmd, mr_respons
     }
     if (name_is(cmd, "persist")) {
         return cmd_persist(db, cmd, out);
+    }
+    if (name_is(cmd, "incr")) {
+        return cmd_incr(db, cmd, out, 1);
+    }
+    if (name_is(cmd, "decr")) {
+        return cmd_incr(db, cmd, out, -1);
+    }
+    if (name_is(cmd, "lpush")) {
+        return cmd_lpush(db, cmd, out, true);
+    }
+    if (name_is(cmd, "rpush")) {
+        return cmd_lpush(db, cmd, out, false);
+    }
+    if (name_is(cmd, "lpop")) {
+        return cmd_lpop(db, cmd, out, true);
+    }
+    if (name_is(cmd, "rpop")) {
+        return cmd_lpop(db, cmd, out, false);
+    }
+    if (name_is(cmd, "lrange")) {
+        return cmd_lrange(db, cmd, out);
     }
     return reply_error(out, "unknown command");
 }
@@ -389,6 +500,36 @@ mr_status mr_response_encode(const mr_response *response, mr_bytes *out)
         break;
     case MR_RESP_NIL:
         status = enc_cstr(&buf, &len, &cap, "$-1\r\n");
+        break;
+    case MR_RESP_ARRAY:
+        written = snprintf(header, sizeof header, "*%zu\r\n", response->item_count);
+        if (written < 0 || (size_t)written >= sizeof header) {
+            return MR_ERR_INVALID;
+        }
+        status = enc_append(&buf, &len, &cap, header, (size_t)written);
+        if (status == MR_OK && response->item_count > 0 && response->items == NULL) {
+            mr_free(buf);
+            return MR_ERR_INVALID;
+        }
+        for (size_t item = 0; status == MR_OK && item < response->item_count; item++) {
+            written = snprintf(header, sizeof header, "$%zu\r\n", response->items[item].length);
+            if (written < 0 || (size_t)written >= sizeof header) {
+                status = MR_ERR_INVALID;
+                break;
+            }
+            status = enc_append(&buf, &len, &cap, header, (size_t)written);
+            if (status == MR_OK && response->items[item].length > 0) {
+                if (response->items[item].data == NULL) {
+                    status = MR_ERR_INVALID;
+                } else {
+                    status = enc_append(&buf, &len, &cap, response->items[item].data,
+                                        response->items[item].length);
+                }
+            }
+            if (status == MR_OK) {
+                status = enc_cstr(&buf, &len, &cap, "\r\n");
+            }
+        }
         break;
     case MR_RESP_BULK:
         written = snprintf(header, sizeof header, "$%zu\r\n", response->text_len);
