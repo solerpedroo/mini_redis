@@ -9,7 +9,7 @@
  *
  * O prazo em execução usa o relógio monotônico (CLOCK_MONOTONIC), em
  * milissegundos. Uma mudança do relógio de parede não encurta nem estica
- * o TTL. O snapshot (fase 7) é que vai converter isso para horário UTC.
+ * o TTL. O snapshot converte esse prazo para horário UTC ao gravar.
  *
  * Chave expirada é tratada como ausente: GET, EXISTS, DEL, TTL, EXPIRE e
  * PERSIST não a enxergam, e a entrada é liberada na hora (expiração lazy).
