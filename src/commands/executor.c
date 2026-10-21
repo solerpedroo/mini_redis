@@ -2,7 +2,9 @@
 
 #include "common/alloc.h"
 
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int name_is(const mr_command *cmd, const char *literal)
@@ -158,6 +160,75 @@ static mr_status cmd_del(mr_datastore *db, const mr_command *cmd, mr_response *o
     return reply_integer(out, removed ? 1 : 0);
 }
 
+static mr_status parse_i64(const char *text, size_t len, int64_t *out)
+{
+    char buf[32];
+    char *end = NULL;
+    long long value;
+
+    if (text == NULL || len == 0 || len >= sizeof buf) {
+        return MR_ERR_INVALID;
+    }
+    memcpy(buf, text, len);
+    buf[len] = '\0';
+    errno = 0;
+    value = strtoll(buf, &end, 10);
+    if (end == buf || *end != '\0' || errno == ERANGE) {
+        return MR_ERR_INVALID;
+    }
+    *out = (int64_t)value;
+    return MR_OK;
+}
+
+static mr_status cmd_expire(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    int64_t seconds = 0;
+    bool applied = false;
+    mr_status status;
+
+    if (cmd->argc != 3) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    if (parse_i64(cmd->args[2], cmd->arg_len[2], &seconds) != MR_OK) {
+        return reply_error(out, "invalid integer");
+    }
+    status = mr_store_expire(db, cmd->args[1], cmd->arg_len[1], seconds, &applied);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    return reply_integer(out, applied ? 1 : 0);
+}
+
+static mr_status cmd_ttl(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    int64_t seconds = 0;
+    mr_status status;
+
+    if (cmd->argc != 2) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    status = mr_store_ttl(db, cmd->args[1], cmd->arg_len[1], &seconds);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    return reply_integer(out, seconds);
+}
+
+static mr_status cmd_persist(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    bool cleared = false;
+    mr_status status;
+
+    if (cmd->argc != 2) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    status = mr_store_persist(db, cmd->args[1], cmd->arg_len[1], &cleared);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    return reply_integer(out, cleared ? 1 : 0);
+}
+
 static mr_status cmd_exists(mr_datastore *db, const mr_command *cmd, mr_response *out)
 {
     bool present = false;
@@ -203,6 +274,15 @@ mr_status mr_execute_command(mr_datastore *db, const mr_command *cmd, mr_respons
     }
     if (name_is(cmd, "exists")) {
         return cmd_exists(db, cmd, out);
+    }
+    if (name_is(cmd, "expire")) {
+        return cmd_expire(db, cmd, out);
+    }
+    if (name_is(cmd, "ttl")) {
+        return cmd_ttl(db, cmd, out);
+    }
+    if (name_is(cmd, "persist")) {
+        return cmd_persist(db, cmd, out);
     }
     return reply_error(out, "unknown command");
 }
