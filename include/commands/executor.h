@@ -3,7 +3,7 @@
 
 /*
  * Executa um comando já separado pelo parser.
- * Comandos desta fase: PING, SET, GET, DEL, EXISTS.
+ * Comandos desta fase: PING, SET, GET, DEL, EXISTS, EXPIRE, TTL, PERSIST.
  * O nome é comparado sem diferenciar maiúsculas. Chave e valor diferenciam.
  *
  * Erro de uso (comando desconhecido, aridade, chave inválida) vira uma
