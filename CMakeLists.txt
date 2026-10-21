@@ -60,6 +60,7 @@ add_executable(mini-redis-tests
     tests/test_parser.c
     tests/test_concurrency.c
     tests/test_cache.c
+    tests/test_types.c
 )
 target_link_libraries(mini-redis-tests PRIVATE mini_redis_core)
 
@@ -75,6 +76,7 @@ add_test(NAME datastore COMMAND mini-redis-tests datastore)
 add_test(NAME parser COMMAND mini-redis-tests parser)
 add_test(NAME concurrency COMMAND mini-redis-tests concurrency)
 add_test(NAME cache COMMAND mini-redis-tests cache)
+add_test(NAME types COMMAND mini-redis-tests types)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
