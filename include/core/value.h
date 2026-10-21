@@ -68,4 +68,9 @@ size_t mr_value_list_count(const mr_value *value);
 mr_status mr_value_list_range(const mr_value *value, int64_t start, int64_t stop,
                               mr_bytes **items, size_t *count);
 
+/* Percorre da cabeça para a cauda. Para no primeiro status diferente de MR_OK. */
+mr_status mr_value_list_foreach(const mr_value *value,
+                                mr_status (*visit)(const void *data, size_t len, void *ctx),
+                                void *ctx);
+
 #endif
