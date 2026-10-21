@@ -349,63 +349,66 @@ void mr_response_destroy(mr_response *response)
 }
 
 static mr_status cmd_save(mr_datastore *db, const mr_command *cmd, mr_response *out);
+static mr_status cmd_info(mr_datastore *db, const mr_command *cmd, mr_response *out);
+
+static mr_status finish_command(mr_datastore *db, mr_status status)
+{
+    mr_status counted;
+
+    if (status != MR_OK) {
+        return status;
+    }
+    counted = mr_store_count_command(db);
+    return counted == MR_OK ? status : counted;
+}
 
 mr_status mr_execute_command(mr_datastore *db, const mr_command *cmd, mr_response *out)
 {
+    mr_status status;
+
     if (db == NULL || cmd == NULL || out == NULL || cmd->argc == 0) {
         return MR_ERR_INVALID;
     }
     memset(out, 0, sizeof(*out));
 
     if (name_is(cmd, "ping")) {
-        return cmd_ping(cmd, out);
+        status = cmd_ping(cmd, out);
+    } else if (name_is(cmd, "set")) {
+        status = cmd_set(db, cmd, out);
+    } else if (name_is(cmd, "get")) {
+        status = cmd_get(db, cmd, out);
+    } else if (name_is(cmd, "del")) {
+        status = cmd_del(db, cmd, out);
+    } else if (name_is(cmd, "exists")) {
+        status = cmd_exists(db, cmd, out);
+    } else if (name_is(cmd, "expire")) {
+        status = cmd_expire(db, cmd, out);
+    } else if (name_is(cmd, "ttl")) {
+        status = cmd_ttl(db, cmd, out);
+    } else if (name_is(cmd, "persist")) {
+        status = cmd_persist(db, cmd, out);
+    } else if (name_is(cmd, "incr")) {
+        status = cmd_incr(db, cmd, out, 1);
+    } else if (name_is(cmd, "decr")) {
+        status = cmd_incr(db, cmd, out, -1);
+    } else if (name_is(cmd, "lpush")) {
+        status = cmd_lpush(db, cmd, out, true);
+    } else if (name_is(cmd, "rpush")) {
+        status = cmd_lpush(db, cmd, out, false);
+    } else if (name_is(cmd, "lpop")) {
+        status = cmd_lpop(db, cmd, out, true);
+    } else if (name_is(cmd, "rpop")) {
+        status = cmd_lpop(db, cmd, out, false);
+    } else if (name_is(cmd, "lrange")) {
+        status = cmd_lrange(db, cmd, out);
+    } else if (name_is(cmd, "save")) {
+        status = cmd_save(db, cmd, out);
+    } else if (name_is(cmd, "info") || name_is(cmd, "stats")) {
+        status = cmd_info(db, cmd, out);
+    } else {
+        status = reply_error(out, "unknown command");
     }
-    if (name_is(cmd, "set")) {
-        return cmd_set(db, cmd, out);
-    }
-    if (name_is(cmd, "get")) {
-        return cmd_get(db, cmd, out);
-    }
-    if (name_is(cmd, "del")) {
-        return cmd_del(db, cmd, out);
-    }
-    if (name_is(cmd, "exists")) {
-        return cmd_exists(db, cmd, out);
-    }
-    if (name_is(cmd, "expire")) {
-        return cmd_expire(db, cmd, out);
-    }
-    if (name_is(cmd, "ttl")) {
-        return cmd_ttl(db, cmd, out);
-    }
-    if (name_is(cmd, "persist")) {
-        return cmd_persist(db, cmd, out);
-    }
-    if (name_is(cmd, "incr")) {
-        return cmd_incr(db, cmd, out, 1);
-    }
-    if (name_is(cmd, "decr")) {
-        return cmd_incr(db, cmd, out, -1);
-    }
-    if (name_is(cmd, "lpush")) {
-        return cmd_lpush(db, cmd, out, true);
-    }
-    if (name_is(cmd, "rpush")) {
-        return cmd_lpush(db, cmd, out, false);
-    }
-    if (name_is(cmd, "lpop")) {
-        return cmd_lpop(db, cmd, out, true);
-    }
-    if (name_is(cmd, "rpop")) {
-        return cmd_lpop(db, cmd, out, false);
-    }
-    if (name_is(cmd, "lrange")) {
-        return cmd_lrange(db, cmd, out);
-    }
-    if (name_is(cmd, "save")) {
-        return cmd_save(db, cmd, out);
-    }
-    return reply_error(out, "unknown command");
+    return finish_command(db, status);
 }
 
 static mr_status cmd_save(mr_datastore *db, const mr_command *cmd, mr_response *out)
@@ -434,6 +437,49 @@ static mr_status cmd_save(mr_datastore *db, const mr_command *cmd, mr_response *
         return reply_from_store(out, status);
     }
     return reply_status(out, "OK");
+}
+
+static mr_status cmd_info(mr_datastore *db, const mr_command *cmd, mr_response *out)
+{
+    mr_store_stats stats;
+    char text[768];
+    const char *policy;
+    int wrote;
+    mr_status status;
+
+    if (cmd->argc != 1) {
+        return reply_error(out, "wrong number of arguments");
+    }
+    status = mr_store_get_stats(db, &stats);
+    if (status != MR_OK) {
+        return reply_from_store(out, status);
+    }
+    if (stats.policy == MR_EVICT_ALLKEYS_LRU) {
+        policy = "allkeys-lru";
+    } else if (stats.policy == MR_EVICT_NOEVICTION) {
+        policy = "noeviction";
+    } else {
+        policy = "unknown";
+    }
+    wrote = snprintf(text, sizeof text,
+                     "keys=%zu\n"
+                     "used_bytes=%zu\n"
+                     "max_memory_bytes=%zu\n"
+                     "estimate_bytes=%zu\n"
+                     "expired_keys=%llu\n"
+                     "evicted_keys=%llu\n"
+                     "policy=%s\n"
+                     "commands=%llu\n"
+                     "hits=%llu\n"
+                     "misses=%llu\n",
+                     stats.keys, stats.used_bytes, stats.max_memory_bytes, stats.estimate_bytes,
+                     (unsigned long long)stats.expired_keys, (unsigned long long)stats.evicted_keys,
+                     policy, (unsigned long long)stats.commands, (unsigned long long)stats.hits,
+                     (unsigned long long)stats.misses);
+    if (wrote < 0 || (size_t)wrote >= sizeof text) {
+        return reply_error(out, "limit exceeded");
+    }
+    return reply_bulk(out, text, (size_t)wrote);
 }
 
 static mr_status enc_reserve(unsigned char **buf, size_t *len, size_t *cap, size_t extra)
