@@ -1,9 +1,17 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "core/datastore.h"
 
 #include "core/value.h"
 
 #include <pthread.h>
 #include <string.h>
+#include <time.h>
+
+/* Quantas entradas a limpeza ativa olha por operação. */
+#define MR_EXPIRE_SCAN_BUDGET 16u
+
+static int64_t (*g_now_fn)(void) = NULL;
 
 /* O mutex padrão não é recursivo: estas funções não podem chamar a API pública. */
 static mr_status db_lock(mr_datastore *db)
@@ -17,6 +25,31 @@ static mr_status db_lock(mr_datastore *db)
 static void db_unlock(mr_datastore *db)
 {
     (void)pthread_mutex_unlock(&db->lock);
+}
+
+static int64_t mr_now_ms(void)
+{
+    struct timespec ts;
+    int64_t sec;
+    int64_t ms;
+
+    if (g_now_fn != NULL) {
+        return g_now_fn();
+    }
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    sec = (int64_t)ts.tv_sec;
+    if (sec < 0 || sec > INT64_MAX / 1000) {
+        return INT64_MAX;
+    }
+    ms = (int64_t)(ts.tv_nsec / 1000000L);
+    return sec * 1000LL + ms;
+}
+
+void mr_store_set_now_fn(int64_t (*now_ms)(void))
+{
+    g_now_fn = now_ms;
 }
 
 static mr_status validate_key(const char *key, size_t key_len)
@@ -62,9 +95,124 @@ static bool budget_ok(const mr_datastore *db, size_t extra)
     return next <= db->max_memory_bytes;
 }
 
+static bool payload_fits_alone(const mr_datastore *db, size_t key_len, size_t value_len)
+{
+    if (db->max_memory_bytes == 0) {
+        return true;
+    }
+    if (key_len > db->max_memory_bytes) {
+        return false;
+    }
+    return value_len <= db->max_memory_bytes - key_len;
+}
+
 static bool store_ready(const mr_datastore *db)
 {
     return db != NULL && db->table.buckets != NULL;
+}
+
+static size_t value_len_of(const mr_entry *entry)
+{
+    if (entry->value.type == MR_VALUE_STRING) {
+        return entry->value.as.string.length;
+    }
+    return 0;
+}
+
+static void account_remove(mr_datastore *db, mr_entry *entry)
+{
+    size_t bytes = entry->key_length + value_len_of(entry);
+
+    if (db->used_bytes >= bytes) {
+        db->used_bytes -= bytes;
+    } else {
+        db->used_bytes = 0;
+    }
+    mr_entry_free(entry);
+}
+
+static int is_expired(const mr_entry *entry, int64_t now)
+{
+    return entry->expires_at_ms >= 0 && now >= entry->expires_at_ms;
+}
+
+static void drop_expired(mr_datastore *db, mr_entry *entry)
+{
+    mr_entry *removed = mr_ht_remove(&db->table, entry->key, entry->key_length);
+
+    if (removed == NULL) {
+        return;
+    }
+    account_remove(db, removed);
+    db->expired_keys++;
+}
+
+static void collect_expired(mr_datastore *db)
+{
+    size_t seen = 0;
+    size_t buckets_visited = 0;
+
+    if (db->table.bucket_count == 0) {
+        return;
+    }
+
+    /* Poucos buckets por comando, para a limpeza não virar um passeio O(n). */
+    while (seen < MR_EXPIRE_SCAN_BUDGET && buckets_visited < MR_EXPIRE_SCAN_BUDGET) {
+        size_t idx = db->scan_bucket % db->table.bucket_count;
+        mr_entry *cur = db->table.buckets[idx];
+        int64_t now = mr_now_ms();
+
+        db->scan_bucket++;
+        buckets_visited++;
+        while (cur != NULL && seen < MR_EXPIRE_SCAN_BUDGET) {
+            mr_entry *next = cur->bucket_next;
+            seen++;
+            if (is_expired(cur, now)) {
+                drop_expired(db, cur);
+            }
+            cur = next;
+        }
+    }
+}
+
+/* Devolve a entrada viva. Se estava expirada, apaga e devolve NULL. */
+static mr_entry *find_live(mr_datastore *db, const char *key, size_t key_len)
+{
+    mr_entry *entry = mr_ht_find(&db->table, key, key_len);
+
+    if (entry == NULL) {
+        return NULL;
+    }
+    if (!is_expired(entry, mr_now_ms())) {
+        return entry;
+    }
+    drop_expired(db, entry);
+    return NULL;
+}
+
+static mr_status make_room(mr_datastore *db, size_t extra, mr_entry *spare)
+{
+    while (!budget_ok(db, extra)) {
+        mr_entry *victim = db->table.lru_head;
+        mr_entry *removed;
+
+        if (db->policy != MR_EVICT_ALLKEYS_LRU) {
+            return MR_ERR_LIMIT;
+        }
+        while (victim != NULL && victim == spare) {
+            victim = victim->lru_next;
+        }
+        if (victim == NULL) {
+            return MR_ERR_LIMIT;
+        }
+        removed = mr_ht_remove(&db->table, victim->key, victim->key_length);
+        if (removed == NULL) {
+            return MR_ERR_CORRUPT;
+        }
+        account_remove(db, removed);
+        db->evicted_keys++;
+    }
+    return MR_OK;
 }
 
 mr_status mr_store_init(mr_datastore *db, size_t max_memory_bytes)
@@ -89,6 +237,10 @@ mr_status mr_store_init(mr_datastore *db, size_t max_memory_bytes)
     db->lock_ready = 1;
     db->max_memory_bytes = max_memory_bytes;
     db->used_bytes = 0;
+    db->policy = MR_EVICT_NOEVICTION;
+    db->scan_bucket = 0;
+    db->expired_keys = 0;
+    db->evicted_keys = 0;
     return MR_OK;
 }
 
@@ -105,6 +257,27 @@ void mr_store_destroy(mr_datastore *db)
     mr_ht_destroy(&db->table);
     db->used_bytes = 0;
     db->max_memory_bytes = 0;
+    db->expired_keys = 0;
+    db->evicted_keys = 0;
+}
+
+mr_status mr_store_set_policy(mr_datastore *db, mr_evict_policy policy)
+{
+    mr_status status;
+
+    if (!store_ready(db)) {
+        return MR_ERR_INVALID;
+    }
+    if (policy != MR_EVICT_NOEVICTION && policy != MR_EVICT_ALLKEYS_LRU) {
+        return MR_ERR_INVALID;
+    }
+    status = db_lock(db);
+    if (status != MR_OK) {
+        return status;
+    }
+    db->policy = policy;
+    db_unlock(db);
+    return MR_OK;
 }
 
 static mr_status set_locked(mr_datastore *db, const char *key, size_t key_len,
@@ -114,6 +287,7 @@ static mr_status set_locked(mr_datastore *db, const char *key, size_t key_len,
     mr_value created;
     mr_status status;
     size_t old_len = 0;
+    size_t extra;
 
     if (!store_ready(db)) {
         return MR_ERR_INVALID;
@@ -126,27 +300,16 @@ static mr_status set_locked(mr_datastore *db, const char *key, size_t key_len,
     if (status != MR_OK) {
         return status;
     }
-
-    memset(&created, 0, sizeof(created));
-    entry = mr_ht_find(&db->table, key, key_len);
-
-    /*
-     * Confere o teto antes de alocar. Em falha de memória ou de limite,
-     * a chave antiga continua com o valor que já tinha.
-     */
-    if (entry != NULL) {
-        size_t extra = 0;
-        if (entry->value.type == MR_VALUE_STRING) {
-            old_len = entry->value.as.string.length;
-        }
-        if (value_len > old_len) {
-            extra = value_len - old_len;
-        }
-        if (!budget_ok(db, extra)) {
-            return MR_ERR_LIMIT;
-        }
-    } else if (key_len > SIZE_MAX - value_len || !budget_ok(db, key_len + value_len)) {
+    if (!payload_fits_alone(db, key_len, value_len)) {
         return MR_ERR_LIMIT;
+    }
+
+    collect_expired(db);
+    memset(&created, 0, sizeof created);
+    entry = mr_ht_find(&db->table, key, key_len);
+    if (entry != NULL && is_expired(entry, mr_now_ms())) {
+        drop_expired(db, entry);
+        entry = NULL;
     }
 
     status = mr_value_init_string(&created, value, value_len);
@@ -155,11 +318,22 @@ static mr_status set_locked(mr_datastore *db, const char *key, size_t key_len,
     }
 
     if (entry != NULL) {
+        old_len = value_len_of(entry);
+        extra = value_len > old_len ? value_len - old_len : 0;
+        status = make_room(db, extra, entry);
+        if (status != MR_OK) {
+            mr_value_destroy(&created);
+            return status;
+        }
         mr_value_destroy(&entry->value);
         entry->value = created;
+        entry->expires_at_ms = -1;
         if (db->used_bytes >= old_len) {
             db->used_bytes = db->used_bytes - old_len + value_len;
+        } else {
+            db->used_bytes = value_len;
         }
+        mr_ht_lru_touch(&db->table, entry);
         return MR_OK;
     }
 
@@ -169,6 +343,11 @@ static mr_status set_locked(mr_datastore *db, const char *key, size_t key_len,
         return MR_ERR_NOMEM;
     }
     entry->value = created;
+    status = make_room(db, key_len + value_len, NULL);
+    if (status != MR_OK) {
+        mr_entry_free(entry);
+        return status;
+    }
     status = mr_ht_insert(&db->table, entry);
     if (status != MR_OK) {
         mr_entry_free(entry);
@@ -218,13 +397,15 @@ static mr_status get_locked(mr_datastore *db, const char *key, size_t key_len, m
 
     out->data = NULL;
     out->length = 0;
-    entry = mr_ht_find(&db->table, key, key_len);
+    collect_expired(db);
+    entry = find_live(db, key, key_len);
     if (entry == NULL) {
         return MR_ERR_NOT_FOUND;
     }
     if (entry->value.type != MR_VALUE_STRING) {
         return MR_ERR_TYPE;
     }
+    mr_ht_lru_touch(&db->table, entry);
     return mr_bytes_copy(out, entry->value.as.string.data, entry->value.as.string.length);
 }
 
@@ -255,7 +436,6 @@ static mr_status del_locked(mr_datastore *db, const char *key, size_t key_len, b
 {
     mr_entry *entry;
     mr_status status;
-    size_t value_len = 0;
 
     if (!store_ready(db) || was_removed == NULL) {
         return MR_ERR_INVALID;
@@ -265,21 +445,24 @@ static mr_status del_locked(mr_datastore *db, const char *key, size_t key_len, b
         return status;
     }
 
+    collect_expired(db);
+    entry = mr_ht_find(&db->table, key, key_len);
+    if (entry == NULL) {
+        *was_removed = false;
+        return MR_OK;
+    }
+    if (is_expired(entry, mr_now_ms())) {
+        drop_expired(db, entry);
+        *was_removed = false;
+        return MR_OK;
+    }
+
     entry = mr_ht_remove(&db->table, key, key_len);
     if (entry == NULL) {
         *was_removed = false;
         return MR_OK;
     }
-
-    if (entry->value.type == MR_VALUE_STRING) {
-        value_len = entry->value.as.string.length;
-    }
-    if (db->used_bytes >= key_len + value_len) {
-        db->used_bytes -= key_len + value_len;
-    } else {
-        db->used_bytes = 0;
-    }
-    mr_entry_free(entry);
+    account_remove(db, entry);
     *was_removed = true;
     return MR_OK;
 }
@@ -307,6 +490,7 @@ mr_status mr_store_del(mr_datastore *db, const char *key, size_t key_len,
 
 static mr_status exists_locked(mr_datastore *db, const char *key, size_t key_len, bool *exists)
 {
+    mr_entry *entry;
     mr_status status;
 
     if (!store_ready(db) || exists == NULL) {
@@ -317,7 +501,12 @@ static mr_status exists_locked(mr_datastore *db, const char *key, size_t key_len
         return status;
     }
 
-    *exists = mr_ht_find(&db->table, key, key_len) != NULL;
+    collect_expired(db);
+    entry = find_live(db, key, key_len);
+    if (entry != NULL) {
+        mr_ht_lru_touch(&db->table, entry);
+    }
+    *exists = entry != NULL;
     return MR_OK;
 }
 
@@ -340,4 +529,206 @@ mr_status mr_store_exists(mr_datastore *db, const char *key, size_t key_len,
     status = exists_locked(db, key, key_len, exists);
     db_unlock(db);
     return status;
+}
+
+static mr_status expire_locked(mr_datastore *db, const char *key, size_t key_len,
+                               int64_t ttl_seconds, bool *applied)
+{
+    mr_entry *entry;
+    mr_status status;
+    int64_t now;
+    int64_t expires;
+
+    if (!store_ready(db) || applied == NULL) {
+        return MR_ERR_INVALID;
+    }
+    status = validate_key(key, key_len);
+    if (status != MR_OK) {
+        return status;
+    }
+
+    collect_expired(db);
+    entry = find_live(db, key, key_len);
+    if (entry == NULL) {
+        *applied = false;
+        return MR_OK;
+    }
+    if (ttl_seconds <= 0) {
+        entry = mr_ht_remove(&db->table, key, key_len);
+        if (entry != NULL) {
+            account_remove(db, entry);
+        }
+        *applied = true;
+        return MR_OK;
+    }
+
+    now = mr_now_ms();
+    if (ttl_seconds > INT64_MAX / 1000) {
+        return MR_ERR_LIMIT;
+    }
+    expires = ttl_seconds * 1000LL;
+    if (now > INT64_MAX - expires) {
+        return MR_ERR_LIMIT;
+    }
+    entry->expires_at_ms = now + expires;
+    mr_ht_lru_touch(&db->table, entry);
+    *applied = true;
+    return MR_OK;
+}
+
+mr_status mr_store_expire(mr_datastore *db, const char *key, size_t key_len,
+                          int64_t ttl_seconds, bool *applied)
+{
+    mr_status status;
+
+    if (!store_ready(db) || applied == NULL) {
+        return MR_ERR_INVALID;
+    }
+    status = validate_key(key, key_len);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = db_lock(db);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = expire_locked(db, key, key_len, ttl_seconds, applied);
+    db_unlock(db);
+    return status;
+}
+
+static mr_status ttl_locked(mr_datastore *db, const char *key, size_t key_len, int64_t *ttl_seconds)
+{
+    mr_entry *entry;
+    mr_status status;
+    int64_t now;
+    int64_t left;
+
+    if (!store_ready(db) || ttl_seconds == NULL) {
+        return MR_ERR_INVALID;
+    }
+    status = validate_key(key, key_len);
+    if (status != MR_OK) {
+        return status;
+    }
+
+    collect_expired(db);
+    entry = find_live(db, key, key_len);
+    if (entry == NULL) {
+        *ttl_seconds = -2;
+        return MR_OK;
+    }
+    if (entry->expires_at_ms < 0) {
+        mr_ht_lru_touch(&db->table, entry);
+        *ttl_seconds = -1;
+        return MR_OK;
+    }
+
+    now = mr_now_ms();
+    left = entry->expires_at_ms - now;
+    if (left <= 0) {
+        drop_expired(db, entry);
+        *ttl_seconds = -2;
+        return MR_OK;
+    }
+    mr_ht_lru_touch(&db->table, entry);
+    *ttl_seconds = left / 1000LL;
+    return MR_OK;
+}
+
+mr_status mr_store_ttl(mr_datastore *db, const char *key, size_t key_len,
+                       int64_t *ttl_seconds)
+{
+    mr_status status;
+
+    if (!store_ready(db) || ttl_seconds == NULL) {
+        return MR_ERR_INVALID;
+    }
+    status = validate_key(key, key_len);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = db_lock(db);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = ttl_locked(db, key, key_len, ttl_seconds);
+    db_unlock(db);
+    return status;
+}
+
+static mr_status persist_locked(mr_datastore *db, const char *key, size_t key_len, bool *cleared)
+{
+    mr_entry *entry;
+    mr_status status;
+
+    if (!store_ready(db) || cleared == NULL) {
+        return MR_ERR_INVALID;
+    }
+    status = validate_key(key, key_len);
+    if (status != MR_OK) {
+        return status;
+    }
+
+    collect_expired(db);
+    entry = find_live(db, key, key_len);
+    if (entry == NULL || entry->expires_at_ms < 0) {
+        if (entry != NULL) {
+            mr_ht_lru_touch(&db->table, entry);
+        }
+        *cleared = false;
+        return MR_OK;
+    }
+    entry->expires_at_ms = -1;
+    mr_ht_lru_touch(&db->table, entry);
+    *cleared = true;
+    return MR_OK;
+}
+
+mr_status mr_store_persist(mr_datastore *db, const char *key, size_t key_len,
+                           bool *cleared)
+{
+    mr_status status;
+
+    if (!store_ready(db) || cleared == NULL) {
+        return MR_ERR_INVALID;
+    }
+    status = validate_key(key, key_len);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = db_lock(db);
+    if (status != MR_OK) {
+        return status;
+    }
+    status = persist_locked(db, key, key_len, cleared);
+    db_unlock(db);
+    return status;
+}
+
+mr_status mr_store_get_stats(mr_datastore *db, mr_store_stats *out)
+{
+    mr_status status;
+    size_t entries;
+    size_t buckets;
+
+    if (!store_ready(db) || out == NULL) {
+        return MR_ERR_INVALID;
+    }
+    status = db_lock(db);
+    if (status != MR_OK) {
+        return status;
+    }
+    collect_expired(db);
+    entries = db->table.count * sizeof(mr_entry);
+    buckets = db->table.bucket_count * sizeof(mr_entry *);
+    out->keys = db->table.count;
+    out->used_bytes = db->used_bytes;
+    out->max_memory_bytes = db->max_memory_bytes;
+    out->estimate_bytes = db->used_bytes + entries + buckets;
+    out->expired_keys = db->expired_keys;
+    out->evicted_keys = db->evicted_keys;
+    out->policy = db->policy;
+    db_unlock(db);
+    return MR_OK;
 }
