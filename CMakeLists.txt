@@ -45,6 +45,7 @@ add_library(mini_redis_core
     src/network/network.c
     src/network/server.c
     src/persistence/snapshot.c
+    src/config/config.c
 )
 target_include_directories(mini_redis_core
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -64,6 +65,8 @@ add_executable(mini-redis-tests
     tests/test_types.c
     tests/test_snapshot.c
     tests/test_stats.c
+    tests/test_admin.c
+    tests/test_config.c
 )
 target_link_libraries(mini-redis-tests PRIVATE mini_redis_core)
 
@@ -85,6 +88,8 @@ add_test(NAME cache COMMAND mini-redis-tests cache)
 add_test(NAME types COMMAND mini-redis-tests types)
 add_test(NAME snapshot COMMAND mini-redis-tests snapshot)
 add_test(NAME stats COMMAND mini-redis-tests stats)
+add_test(NAME admin COMMAND mini-redis-tests admin)
+add_test(NAME config COMMAND mini-redis-tests config)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
