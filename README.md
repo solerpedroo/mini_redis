@@ -22,6 +22,8 @@ Este repositório está na **fase 8**. O servidor TCP escuta em `127.0.0.1:6379`
 - O snapshot não é durável por operação: o que não passou por `SAVE` se perde num crash. O mutex só cobre a cópia; o `fsync` fica fora. A ordem LRU não é gravada. Chave já vencida no horário de parede não volta. O prazo de execução continua monotônico; no arquivo ele vira milissegundos UTC.
 - `INFO` e `STATS` devolvem o mesmo relatório em texto. `hits` e `misses` vêm do `GET`. `estimate_bytes` não é o RSS do processo.
 - `mini-redis-benchmark` mede RTT de `GET`, `SET` ou uma mistura, com vários clientes e warmup. O número não inclui a carga inicial. Metodologia e uma medição desta máquina estão em `docs/benchmark.md`. O roteiro de apresentação está em `docs/demo.md`.
+- `DBSIZE` conta só chaves vivas. `KEYS *` lista essas chaves, no máximo 10000. `FLUSHALL` esvazia a memória e deixa o arquivo de snapshot como está.
+- `--config config/redis.conf` lê `chave=valor`. Um argumento na linha de comando cobre o arquivo. Sem `--config`, os padrões continuam os de sempre (sem teto de memória e sem snapshot). O exemplo grava em `./data/`, e esse diretório só é criado quando há um caminho de snapshot.
 
 Um cliente ocioso segura um worker por até 30 segundos. Dois CLIs podem falar com o servidor ao mesmo tempo.
 
@@ -52,9 +54,11 @@ ctest --test-dir build-tsan --output-on-failure
 ## Executar
 
 ```bash
-./build/mini-redis-server --bind 127.0.0.1 --port 6379 --workers 4 --max-clients 128 --max-memory 0 --eviction noeviction --snapshot dados.mrdb
+./build/mini-redis-server --bind 127.0.0.1 --port 6379 --workers 4 --max-clients 128 --max-memory 0 --eviction noeviction --snapshot dados.mrdb --config config/redis.conf
 ./build/mini-redis-cli --host 127.0.0.1 --port 6379
 ```
+
+A linha de comando cobre o arquivo. `--max-memory 0` e `--snapshot dados.mrdb` vencem os valores de `config/redis.conf`.
 
 No prompt: `SET nome Pedro`, `GET nome`, `DEL nome`, `INFO`, `quit`. Outro `mini-redis-cli` pode usar a mesma chave ao mesmo tempo. Um comando avulso também funciona: `./build/mini-redis-cli --port 6379 PING`.
 
@@ -77,11 +81,13 @@ include/core/      value, hashtable, datastore
 include/commands/  parser, executor
 include/network/   sockets e servidor
 include/persistence/ snapshot
+include/config/    arquivo chave=valor
+config/redis.conf  exemplo de configuração
 src/main.c         binário do servidor
 client/main.c      binário da CLI
 benchmark/main.c   cliente de medição
 tests/             unitários e integration_*.py
-docs/              protocol.md, benchmark.md e demo.md
+docs/              protocol.md, architecture.md, benchmark.md e demo.md
 ```
 
 ## Contrato de memória da tabela
