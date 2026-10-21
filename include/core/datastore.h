@@ -62,6 +62,9 @@ typedef struct mr_datastore {
     size_t scan_bucket;
     uint64_t expired_keys;
     uint64_t evicted_keys;
+    uint64_t commands; /* linhas aceitas pelo executor */
+    uint64_t hits;     /* GET de string viva */
+    uint64_t misses;   /* GET de chave ausente ou expirada */
     pthread_mutex_t lock;
     int lock_ready; /* 1 depois do pthread_mutex_init */
 } mr_datastore;
@@ -73,6 +76,9 @@ typedef struct mr_store_stats {
     size_t estimate_bytes; /* payload + entradas + vetor de buckets */
     uint64_t expired_keys;
     uint64_t evicted_keys;
+    uint64_t commands;
+    uint64_t hits;
+    uint64_t misses;
     mr_evict_policy policy;
 } mr_store_stats;
 
@@ -135,5 +141,8 @@ mr_status mr_store_persist(mr_datastore *db, const char *key, size_t key_len,
                            bool *cleared);
 
 mr_status mr_store_get_stats(mr_datastore *db, mr_store_stats *out);
+
+/* Soma um comando. O executor chama depois de montar a resposta. */
+mr_status mr_store_count_command(mr_datastore *db);
 
 #endif
