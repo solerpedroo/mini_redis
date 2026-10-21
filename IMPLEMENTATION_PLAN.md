@@ -625,15 +625,15 @@ O parser de configuração deve rejeitar opções inválidas com mensagens clara
 
 ## 13. Definição de pronto (DoD)
 
-- [ ] Requisitos obrigatórios do professor demonstráveis em terminal.
-- [ ] Codebase em C17 com separação de responsabilidades.
-- [ ] Hash Table manual com explicação de complexidade e colisões.
-- [ ] Cliente e servidor TCP separados; protocolo documentado.
-- [ ] Tratamento de erros de alocação, parsing e rede.
-- [ ] Testes executados e resultados registrados.
-- [ ] README com passos exatos e comandos de demonstração.
-- [ ] Funcionalidades avançadas identificadas explicitamente como implementadas, parciais ou futuras.
-- [ ] Limitações de segurança e de durabilidade documentadas.
+- [x] Requisitos obrigatórios do professor demonstráveis em terminal.
+- [x] Codebase em C17 com separação de responsabilidades.
+- [x] Hash Table manual com explicação de complexidade e colisões.
+- [x] Cliente e servidor TCP separados; protocolo documentado.
+- [x] Tratamento de erros de alocação, parsing e rede.
+- [x] Testes executados e resultados registrados.
+- [x] README com passos exatos e comandos de demonstração.
+- [x] Funcionalidades avançadas identificadas explicitamente como implementadas, parciais ou futuras.
+- [x] Limitações de segurança e de durabilidade documentadas.
 
 ---
 
