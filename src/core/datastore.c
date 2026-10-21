@@ -2,6 +2,7 @@
 
 #include "core/datastore.h"
 
+#include "common/alloc.h"
 #include "core/value.h"
 
 #include <pthread.h>
@@ -1082,6 +1083,130 @@ mr_status mr_store_get_stats(mr_datastore *db, mr_store_stats *out)
     out->hits = db->hits;
     out->misses = db->misses;
     out->policy = db->policy;
+    db_unlock(db);
+    return MR_OK;
+}
+
+static void expire_all(mr_datastore *db)
+{
+    size_t i;
+    int64_t now = mr_now_ms();
+
+    for (i = 0; i < db->table.bucket_count; i++) {
+        mr_entry *cur = db->table.buckets[i];
+        while (cur != NULL) {
+            mr_entry *next = cur->bucket_next;
+            if (is_expired(cur, now)) {
+                drop_expired(db, cur);
+            }
+            cur = next;
+        }
+    }
+}
+
+static void clear_entries(mr_datastore *db)
+{
+    size_t i;
+
+    for (i = 0; i < db->table.bucket_count; i++) {
+        mr_entry *cur = db->table.buckets[i];
+        while (cur != NULL) {
+            mr_entry *next = cur->bucket_next;
+            mr_entry_free(cur);
+            cur = next;
+        }
+        db->table.buckets[i] = NULL;
+    }
+    db->table.count = 0;
+    db->table.lru_head = NULL;
+    db->table.lru_tail = NULL;
+    db->used_bytes = 0;
+}
+
+mr_status mr_store_dbsize(mr_datastore *db, size_t *count)
+{
+    mr_status status;
+
+    if (!store_ready(db) || count == NULL) {
+        return MR_ERR_INVALID;
+    }
+    status = db_lock(db);
+    if (status != MR_OK) {
+        return status;
+    }
+    expire_all(db);
+    *count = db->table.count;
+    db_unlock(db);
+    return MR_OK;
+}
+
+mr_status mr_store_keys(mr_datastore *db, mr_bytes **keys, size_t *count)
+{
+    mr_status status;
+    size_t live;
+    size_t filled = 0;
+    size_t i;
+    mr_bytes *out;
+
+    if (!store_ready(db) || keys == NULL || count == NULL) {
+        return MR_ERR_INVALID;
+    }
+    *keys = NULL;
+    *count = 0;
+    status = db_lock(db);
+    if (status != MR_OK) {
+        return status;
+    }
+    expire_all(db);
+    live = db->table.count;
+    if (live > MR_STORE_KEYS_MAX) {
+        db_unlock(db);
+        return MR_ERR_LIMIT;
+    }
+    if (live == 0) {
+        db_unlock(db);
+        return MR_OK;
+    }
+    out = mr_calloc(live, sizeof(*out));
+    if (out == NULL) {
+        db_unlock(db);
+        return MR_ERR_NOMEM;
+    }
+    for (i = 0; i < db->table.bucket_count; i++) {
+        mr_entry *cur = db->table.buckets[i];
+        while (cur != NULL) {
+            status = mr_bytes_copy(&out[filled], cur->key, cur->key_length);
+            if (status != MR_OK) {
+                size_t j;
+                for (j = 0; j < filled; j++) {
+                    mr_bytes_free(&out[j]);
+                }
+                mr_free(out);
+                db_unlock(db);
+                return status;
+            }
+            filled++;
+            cur = cur->bucket_next;
+        }
+    }
+    db_unlock(db);
+    *keys = out;
+    *count = filled;
+    return MR_OK;
+}
+
+mr_status mr_store_flush(mr_datastore *db)
+{
+    mr_status status;
+
+    if (!store_ready(db)) {
+        return MR_ERR_INVALID;
+    }
+    status = db_lock(db);
+    if (status != MR_OK) {
+        return status;
+    }
+    clear_entries(db);
     db_unlock(db);
     return MR_OK;
 }
