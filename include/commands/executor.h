@@ -3,7 +3,8 @@
 
 /*
  * Executa um comando já separado pelo parser.
- * Comandos desta fase: PING, SET, GET, DEL, EXISTS, EXPIRE, TTL, PERSIST.
+ * Comandos: PING, SET, GET, DEL, EXISTS, EXPIRE, TTL, PERSIST,
+ * INCR, DECR, LPUSH, RPUSH, LPOP, RPOP, LRANGE.
  * O nome é comparado sem diferenciar maiúsculas. Chave e valor diferenciam.
  *
  * Erro de uso (comando desconhecido, aridade, chave inválida) vira uma
@@ -12,6 +13,7 @@
  *
  * mr_response_encode escreve o framing inspirado no RESP2:
  *   +OK\r\n   +PONG\r\n   :1\r\n   $5\r\nPedro\r\n   $-1\r\n   -ERR ...\r\n
+ *   *2\r\n$1\r\na\r\n$1\r\nb\r\n
  * O buffer de saída pertence ao chamador e sai por mr_bytes_free.
  * out da execução precisa estar zerado.
  */
@@ -31,7 +33,8 @@ typedef enum mr_response_kind {
     MR_RESP_ERROR,
     MR_RESP_INTEGER,
     MR_RESP_BULK,
-    MR_RESP_NIL
+    MR_RESP_NIL,
+    MR_RESP_ARRAY
 } mr_response_kind;
 
 typedef struct mr_response {
@@ -39,6 +42,8 @@ typedef struct mr_response {
     char *text;
     size_t text_len;
     int64_t integer;
+    mr_bytes *items;
+    size_t item_count;
 } mr_response;
 
 mr_status mr_execute_command(mr_datastore *db, const mr_command *cmd, mr_response *out);
