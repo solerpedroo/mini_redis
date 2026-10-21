@@ -53,6 +53,9 @@ $-1\r\n
 | `SAVE` | `+OK`. Grava no caminho passado em `--snapshot` |
 | `SAVE caminho` | `+OK`. Grava nesse arquivo. Caminho vazio ou longo demais: `-ERR invalid path` |
 | `INFO` / `STATS` | bulk com linhas `chave=valor`. Os dois comandos devolvem o mesmo relatório |
+| `DBSIZE` | `:N`, só chaves ainda vivas. Chave expirada que ainda estava na tabela é apagada nessa consulta |
+| `KEYS *` | array com as chaves vivas. A ordem é a dos buckets. Outro padrão: `-ERR pattern must be *`. Acima de 10000 chaves: `-ERR limit exceeded`, sem lista parcial |
+| `FLUSHALL` | `+OK`. Apaga as chaves da memória. Não apaga o arquivo de snapshot nem zera `commands`, `hits` ou `misses` |
 
 `GET` em inteiro ou lista devolve `-ERR wrong type`. `SET` troca o tipo, apaga o TTL e destrói o valor anterior. `INCR` e os comandos de lista não apagam o TTL. O prazo em execução usa relógio monotônico, não o relógio de parede. Chave expirada responde como se não existisse.
 
