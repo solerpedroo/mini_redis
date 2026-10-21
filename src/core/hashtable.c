@@ -162,8 +162,48 @@ mr_entry *mr_entry_create(const char *key, size_t key_len)
     }
     entry->key[key_len] = '\0';
     entry->key_length = key_len;
+    entry->expires_at_ms = -1;
     entry->bucket_next = NULL;
+    entry->lru_prev = NULL;
+    entry->lru_next = NULL;
     return entry;
+}
+
+static void lru_unlink(mr_hash_table *ht, mr_entry *entry)
+{
+    if (entry->lru_prev != NULL) {
+        entry->lru_prev->lru_next = entry->lru_next;
+    } else if (ht->lru_head == entry) {
+        ht->lru_head = entry->lru_next;
+    }
+    if (entry->lru_next != NULL) {
+        entry->lru_next->lru_prev = entry->lru_prev;
+    } else if (ht->lru_tail == entry) {
+        ht->lru_tail = entry->lru_prev;
+    }
+    entry->lru_prev = NULL;
+    entry->lru_next = NULL;
+}
+
+static void lru_push_mru(mr_hash_table *ht, mr_entry *entry)
+{
+    entry->lru_prev = ht->lru_tail;
+    entry->lru_next = NULL;
+    if (ht->lru_tail != NULL) {
+        ht->lru_tail->lru_next = entry;
+    } else {
+        ht->lru_head = entry;
+    }
+    ht->lru_tail = entry;
+}
+
+void mr_ht_lru_touch(mr_hash_table *ht, mr_entry *entry)
+{
+    if (!table_ready(ht) || entry == NULL || ht->lru_tail == entry) {
+        return;
+    }
+    lru_unlink(ht, entry);
+    lru_push_mru(ht, entry);
 }
 
 void mr_entry_free(mr_entry *entry)
@@ -200,6 +240,8 @@ mr_status mr_ht_init(mr_hash_table *ht, size_t initial_buckets)
     ht->buckets = buckets;
     ht->bucket_count = initial_buckets;
     ht->count = 0;
+    ht->lru_head = NULL;
+    ht->lru_tail = NULL;
     return MR_OK;
 }
 
@@ -225,6 +267,8 @@ void mr_ht_destroy(mr_hash_table *ht)
     ht->buckets = NULL;
     ht->bucket_count = 0;
     ht->count = 0;
+    ht->lru_head = NULL;
+    ht->lru_tail = NULL;
 }
 
 mr_entry *mr_ht_find(mr_hash_table *ht, const char *key, size_t key_len)
@@ -290,10 +334,12 @@ mr_status mr_ht_insert(mr_hash_table *ht, mr_entry *owned_entry)
             ht->buckets[idx] = found->bucket_next;
         }
         found->bucket_next = NULL;
+        lru_unlink(ht, found);
         mr_entry_free(found);
     }
 
     owned_entry->bucket_next = ht->buckets[idx];
+    lru_push_mru(ht, owned_entry);
     ht->buckets[idx] = owned_entry;
     if (existing == NULL) {
         ht->count++;
@@ -326,6 +372,7 @@ mr_entry *mr_ht_remove(mr_hash_table *ht, const char *key, size_t key_len)
         ht->buckets[idx] = found->bucket_next;
     }
     found->bucket_next = NULL;
+    lru_unlink(ht, found);
 
     if (ht->count > 0) {
         ht->count--;
