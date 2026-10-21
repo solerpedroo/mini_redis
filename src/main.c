@@ -38,11 +38,12 @@ static void usage(void)
     fprintf(stderr,
             "uso: mini-redis-server [--bind 127.0.0.1] [--port 6379]\n"
             "                       [--workers 4] [--max-clients 128]\n"
+            "                       [--max-memory BYTES] [--eviction noeviction]\n"
             "                       [--max-line BYTES] [--public]\n"
             "\n"
             "Escuta em 127.0.0.1 por padrao. --public permite 0.0.0.0.\n"
-            "Um pool fixo de workers atende varios clientes. SIGINT ou SIGTERM\n"
-            "encerra o processo depois de juntar as threads.\n");
+            "--max-memory 0 desliga o teto. --eviction aceita noeviction\n"
+            "ou allkeys-lru. SIGINT ou SIGTERM junta as threads e encerra.\n");
 }
 
 static int parse_port(const char *text, uint16_t *port)
@@ -83,6 +84,8 @@ int main(int argc, char **argv)
     size_t max_line = 0;
     size_t workers = 4;
     size_t max_clients = 128;
+    size_t max_memory = 0;
+    mr_evict_policy policy = MR_EVICT_NOEVICTION;
     int allow_public = 0;
     int i;
     mr_status status;
@@ -98,7 +101,8 @@ int main(int argc, char **argv)
         }
         if (strcmp(argv[i], "--bind") == 0 || strcmp(argv[i], "--port") == 0 ||
             strcmp(argv[i], "--max-line") == 0 || strcmp(argv[i], "--workers") == 0 ||
-            strcmp(argv[i], "--max-clients") == 0) {
+            strcmp(argv[i], "--max-clients") == 0 || strcmp(argv[i], "--max-memory") == 0 ||
+            strcmp(argv[i], "--eviction") == 0) {
             if (i + 1 >= argc) {
                 usage();
                 return 1;
@@ -120,8 +124,22 @@ int main(int argc, char **argv)
                     fprintf(stderr, "workers invalido\n");
                     return 1;
                 }
-            } else if (parse_size(argv[++i], &max_clients) != 0 || max_clients == 0) {
-                fprintf(stderr, "max-clients invalido\n");
+            } else if (strcmp(argv[i], "--max-clients") == 0) {
+                if (parse_size(argv[++i], &max_clients) != 0 || max_clients == 0) {
+                    fprintf(stderr, "max-clients invalido\n");
+                    return 1;
+                }
+            } else if (strcmp(argv[i], "--max-memory") == 0) {
+                if (parse_size(argv[++i], &max_memory) != 0) {
+                    fprintf(stderr, "max-memory invalido\n");
+                    return 1;
+                }
+            } else if (strcmp(argv[++i], "noeviction") == 0) {
+                policy = MR_EVICT_NOEVICTION;
+            } else if (strcmp(argv[i], "allkeys-lru") == 0) {
+                policy = MR_EVICT_ALLKEYS_LRU;
+            } else {
+                fprintf(stderr, "eviction invalida\n");
                 return 1;
             }
             continue;
@@ -144,9 +162,15 @@ int main(int argc, char **argv)
     cfg.max_line_bytes = max_line;
     cfg.allow_public = allow_public;
 
-    status = mr_store_init(&db, 0);
+    status = mr_store_init(&db, max_memory);
     if (status != MR_OK) {
         mr_log(MR_LOG_ERROR, "datastore: %s", mr_status_string(status));
+        return 1;
+    }
+    status = mr_store_set_policy(&db, policy);
+    if (status != MR_OK) {
+        mr_store_destroy(&db);
+        mr_log(MR_LOG_ERROR, "eviction: %s", mr_status_string(status));
         return 1;
     }
     status = mr_server_init(&server, &cfg, &db);
