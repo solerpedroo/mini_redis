@@ -9,6 +9,7 @@ int test_concurrency(void);
 int test_cache(void);
 int test_types(void);
 int test_snapshot(void);
+int test_stats(void);
 
 int main(int argc, char **argv)
 {
@@ -38,6 +39,9 @@ int main(int argc, char **argv)
     if (argc > 1 && strcmp(argv[1], "snapshot") == 0) {
         return test_snapshot() == 0 ? 0 : 1;
     }
+    if (argc > 1 && strcmp(argv[1], "stats") == 0) {
+        return test_stats() == 0 ? 0 : 1;
+    }
 
     failed += test_foundation();
     failed += test_hashtable();
@@ -47,6 +51,7 @@ int main(int argc, char **argv)
     failed += test_cache();
     failed += test_types();
     failed += test_snapshot();
+    failed += test_stats();
     if (failed != 0) {
         fprintf(stderr, "%d asserção(ões) falharam no total\n", failed);
         return 1;
