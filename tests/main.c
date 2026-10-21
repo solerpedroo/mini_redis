@@ -7,6 +7,7 @@ int test_datastore(void);
 int test_parser(void);
 int test_concurrency(void);
 int test_cache(void);
+int test_types(void);
 
 int main(int argc, char **argv)
 {
@@ -30,6 +31,9 @@ int main(int argc, char **argv)
     if (argc > 1 && strcmp(argv[1], "cache") == 0) {
         return test_cache() == 0 ? 0 : 1;
     }
+    if (argc > 1 && strcmp(argv[1], "types") == 0) {
+        return test_types() == 0 ? 0 : 1;
+    }
 
     failed += test_foundation();
     failed += test_hashtable();
@@ -37,6 +41,7 @@ int main(int argc, char **argv)
     failed += test_parser();
     failed += test_concurrency();
     failed += test_cache();
+    failed += test_types();
     if (failed != 0) {
         fprintf(stderr, "%d asserção(ões) falharam no total\n", failed);
         return 1;
