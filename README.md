@@ -2,7 +2,7 @@
 
 Servidor de dados em memória, em C17, inspirado no Redis. O núcleo usa estruturas próprias: a primeira delas é uma tabela hash com encadeamento separado. Não há compatibilidade com o protocolo RESP nem com o `redis-server`.
 
-Este repositório está na **fase 6**. O servidor TCP escuta em `127.0.0.1:6379` com workers, TTL, LRU, inteiros e listas. O snapshot vem depois, como descreve `IMPLEMENTATION_PLAN.md`.
+Este repositório está na **fase 7**. O servidor TCP escuta em `127.0.0.1:6379` com workers, TTL, LRU, inteiros, listas e snapshot em arquivo.
 
 ## O que esta fase entrega
 
@@ -18,8 +18,10 @@ Este repositório está na **fase 6**. O servidor TCP escuta em `127.0.0.1:6379`
 
 - `INCR` e `DECR` em inteiro de 64 bits. Não convertem string nem lista. Estouro deixa o valor como estava.
 - Lista com `LPUSH`, `RPUSH`, `LPOP`, `RPOP` e `LRANGE`. A cabeça é o índice 0. Índice negativo conta da cauda. Lista vazia continua sendo uma chave.
+- `SAVE` grava um snapshot `MRDB` versão 1 (little-endian, CRC-32). `--snapshot ARQUIVO` carrega esse arquivo na subida, se ele existir, e vira o caminho do `SAVE` sem argumento. Arquivo ausente começa com banco vazio. Arquivo inválido faz o processo sair sem escutar. O load só troca o banco depois de validar o arquivo inteiro.
+- O snapshot não é durável por operação: o que não passou por `SAVE` se perde num crash. O mutex só cobre a cópia; o `fsync` fica fora. A ordem LRU não é gravada. Chave já vencida no horário de parede não volta. O prazo de execução continua monotônico; no arquivo ele vira milissegundos UTC.
 
-Ainda não há snapshot. Um cliente ocioso segura um worker por até 30 segundos. Dois CLIs podem falar com o servidor ao mesmo tempo.
+Um cliente ocioso segura um worker por até 30 segundos. Dois CLIs podem falar com o servidor ao mesmo tempo.
 
 ## Build no Fedora
 
@@ -48,7 +50,7 @@ ctest --test-dir build-tsan --output-on-failure
 ## Executar
 
 ```bash
-./build/mini-redis-server --bind 127.0.0.1 --port 6379 --workers 4 --max-clients 128 --max-memory 0 --eviction noeviction
+./build/mini-redis-server --bind 127.0.0.1 --port 6379 --workers 4 --max-clients 128 --max-memory 0 --eviction noeviction --snapshot dados.mrdb
 ./build/mini-redis-cli --host 127.0.0.1 --port 6379
 ```
 
@@ -65,9 +67,10 @@ include/common/    status, alloc, log, bytes
 include/core/      value, hashtable, datastore
 include/commands/  parser, executor
 include/network/   sockets e servidor
+include/persistence/ snapshot
 src/main.c         binário do servidor
 client/main.c      binário da CLI
-tests/             unitários, integration_tcp.py e integration_concurrency.py
+tests/             unitários, integration_tcp.py, integration_concurrency.py e integration_snapshot.py
 docs/protocol.md   framing, comandos e transporte
 ```
 
