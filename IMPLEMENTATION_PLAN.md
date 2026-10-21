@@ -508,10 +508,10 @@ mini-redis/
 
 ### Fase 7 — Snapshots
 
-- [ ] Definir formato versionado, endianness e checksum.
-- [ ] Implementar `SAVE` e carregamento no boot, com arquivo temporário e rename.
-- [ ] Validar tamanhos, corrupção, incompatibilidade de versão e chaves expiradas.
-- [ ] Documentar que snapshots **não** asseguram durabilidade por operação.
+- [x] Definir formato versionado, endianness e checksum.
+- [x] Implementar `SAVE` e carregamento no boot, com arquivo temporário e rename.
+- [x] Validar tamanhos, corrupção, incompatibilidade de versão e chaves expiradas.
+- [x] Documentar que snapshots **não** asseguram durabilidade por operação.
 
 **Aceite:** inserir 1000 registros, salvar, reiniciar e comparar todos os valores válidos; arquivo inválido não substitui estado correto.
 
