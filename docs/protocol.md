@@ -42,6 +42,11 @@ $-1\r\n
 | `SET chave valor` | `+OK`. Substitui o valor anterior. |
 | `GET chave` | bulk string, ou `$-1` se a chave não existe |
 | `DEL chave` | `:1` se removeu, `:0` se não existia |
-| `EXISTS chave` | `:1` ou `:0` |
+| `EXISTS chave` | `:1` ou `:0`. Chave viva sobe na LRU |
+| `EXPIRE chave segundos` | `:1` se a chave existia. `segundos <= 0` apaga na hora. Ausente: `:0` |
+| `TTL chave` | `:-2` ausente ou expirada, `:-1` sem prazo, ou segundos restantes arredondados para baixo. Entre 1 e 999 ms ainda vivos a resposta é `:0` |
+| `PERSIST chave` | `:1` se havia prazo e ele foi removido. Caso contrário `:0` |
 
-`INCR`, listas, TTL e `SAVE` ficam para as fases seguintes. Vários clientes podem estar conectados ao mesmo tempo. O pool é fixo (`--workers`, padrão 4) e a fila de conexões também (`--max-clients`, padrão 128). Um cliente ocioso segura um worker, não o processo inteiro.
+`SET` apaga o TTL anterior. O prazo em execução usa relógio monotônico, não o relógio de parede. Chave expirada responde como se não existisse.
+
+`INCR`, listas e `SAVE` ficam para as fases seguintes. Vários clientes podem estar conectados ao mesmo tempo. O pool é fixo (`--workers`, padrão 4) e a fila de conexões também (`--max-clients`, padrão 128). Um cliente ocioso segura um worker, não o processo inteiro. `--max-memory` limita a soma dos tamanhos de chaves e valores (`0` desliga). `--eviction` aceita `noeviction` (padrão) ou `allkeys-lru`.
