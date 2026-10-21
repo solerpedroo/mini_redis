@@ -44,6 +44,7 @@ add_library(mini_redis_core
     src/commands/executor.c
     src/network/network.c
     src/network/server.c
+    src/persistence/snapshot.c
 )
 target_include_directories(mini_redis_core
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -61,6 +62,7 @@ add_executable(mini-redis-tests
     tests/test_concurrency.c
     tests/test_cache.c
     tests/test_types.c
+    tests/test_snapshot.c
 )
 target_link_libraries(mini-redis-tests PRIVATE mini_redis_core)
 
@@ -77,6 +79,7 @@ add_test(NAME parser COMMAND mini-redis-tests parser)
 add_test(NAME concurrency COMMAND mini-redis-tests concurrency)
 add_test(NAME cache COMMAND mini-redis-tests cache)
 add_test(NAME types COMMAND mini-redis-tests types)
+add_test(NAME snapshot COMMAND mini-redis-tests snapshot)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
@@ -93,7 +96,13 @@ if(Python3_Interpreter_FOUND)
                 ${CMAKE_SOURCE_DIR}/tests/integration_concurrency.py
                 $<TARGET_FILE:mini-redis-server>
     )
-    set_tests_properties(integration_tcp integration_concurrency PROPERTIES RUN_SERIAL TRUE)
+    add_test(
+        NAME integration_snapshot
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/tests/integration_snapshot.py
+                $<TARGET_FILE:mini-redis-server>
+    )
+    set_tests_properties(integration_tcp integration_concurrency integration_snapshot PROPERTIES RUN_SERIAL TRUE)
 else()
-    message(STATUS "Python3 nao encontrado; integration_tcp e integration_concurrency desativados")
+    message(STATUS "Python3 nao encontrado; testes de integracao desativados")
 endif()
