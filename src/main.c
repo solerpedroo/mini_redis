@@ -3,6 +3,7 @@
 #include "common/log.h"
 #include "core/datastore.h"
 #include "network/server.h"
+#include "persistence/snapshot.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -39,11 +40,13 @@ static void usage(void)
             "uso: mini-redis-server [--bind 127.0.0.1] [--port 6379]\n"
             "                       [--workers 4] [--max-clients 128]\n"
             "                       [--max-memory BYTES] [--eviction noeviction]\n"
-            "                       [--max-line BYTES] [--public]\n"
+            "                       [--snapshot ARQUIVO] [--max-line BYTES] [--public]\n"
             "\n"
             "Escuta em 127.0.0.1 por padrao. --public permite 0.0.0.0.\n"
             "--max-memory 0 desliga o teto. --eviction aceita noeviction\n"
-            "ou allkeys-lru. SIGINT ou SIGTERM junta as threads e encerra.\n");
+            "ou allkeys-lru. --snapshot carrega o arquivo se ele existir.\n"
+            "Esse caminho tambem vale para o SAVE sem argumento.\n"
+            "SIGINT ou SIGTERM encerra.\n");
 }
 
 static int parse_port(const char *text, uint16_t *port)
@@ -86,6 +89,7 @@ int main(int argc, char **argv)
     size_t max_clients = 128;
     size_t max_memory = 0;
     mr_evict_policy policy = MR_EVICT_NOEVICTION;
+    const char *snapshot_path = NULL;
     int allow_public = 0;
     int i;
     mr_status status;
@@ -102,7 +106,7 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "--bind") == 0 || strcmp(argv[i], "--port") == 0 ||
             strcmp(argv[i], "--max-line") == 0 || strcmp(argv[i], "--workers") == 0 ||
             strcmp(argv[i], "--max-clients") == 0 || strcmp(argv[i], "--max-memory") == 0 ||
-            strcmp(argv[i], "--eviction") == 0) {
+            strcmp(argv[i], "--eviction") == 0 || strcmp(argv[i], "--snapshot") == 0) {
             if (i + 1 >= argc) {
                 usage();
                 return 1;
@@ -134,6 +138,8 @@ int main(int argc, char **argv)
                     fprintf(stderr, "max-memory invalido\n");
                     return 1;
                 }
+            } else if (strcmp(argv[i], "--snapshot") == 0) {
+                snapshot_path = argv[++i];
             } else if (strcmp(argv[++i], "noeviction") == 0) {
                 policy = MR_EVICT_NOEVICTION;
             } else if (strcmp(argv[i], "allkeys-lru") == 0) {
@@ -172,6 +178,22 @@ int main(int argc, char **argv)
         mr_store_destroy(&db);
         mr_log(MR_LOG_ERROR, "eviction: %s", mr_status_string(status));
         return 1;
+    }
+    if (snapshot_path != NULL) {
+        status = mr_snapshot_set_default_path(snapshot_path);
+        if (status != MR_OK) {
+            mr_store_destroy(&db);
+            mr_log(MR_LOG_ERROR, "snapshot: caminho invalido");
+            return 1;
+        }
+        status = mr_snapshot_load(&db, snapshot_path);
+        if (status == MR_ERR_NOT_FOUND) {
+            mr_log(MR_LOG_INFO, "snapshot ausente, banco vazio");
+        } else if (status != MR_OK) {
+            mr_store_destroy(&db);
+            mr_log(MR_LOG_ERROR, "snapshot: %s", mr_status_string(status));
+            return 1;
+        }
     }
     status = mr_server_init(&server, &cfg, &db);
     if (status != MR_OK) {
